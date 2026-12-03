@@ -49,7 +49,7 @@ for reefy_lib in ('/usr/lib/reefy', os.path.abspath(os.path.join(
     if reefy_lib not in sys.path:
         sys.path.insert(0, reefy_lib)
 
-from reefy.mqtt_tls import client_context
+from reefy.mqtt_tls import configure_client
 
 try:
     import paho.mqtt.client as mqtt
@@ -1258,7 +1258,7 @@ def create_mqtt_client(config: dict, device_uuid: str) -> mqtt.Client:
         client_id=mqtt_client_id(device_uuid),
         transport=transport,
     )
-    client.tls_set_context(client_context(ca_cert, client_cert, client_key))
+    configure_client(client, ca_cert, client_cert, client_key)
     if transport == 'websockets':
         client.ws_set_options(path=ws_path)
     client.reconnect_delay_set(min_delay=1, max_delay=60)

@@ -229,11 +229,9 @@ class MQTTTLS(unittest.TestCase):
             with self.subTest(client=path.name):
                 calls = [node for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.Call)]
                 self.assertFalse(any(isinstance(c.func, ast.Attribute) and c.func.attr == 'tls_set' for c in calls))
-                configurations = [c for c in calls if isinstance(c.func, ast.Attribute) and c.func.attr == 'tls_set_context']
+                configurations = [c for c in calls if isinstance(c.func, ast.Name) and c.func.id == 'configure_client']
                 self.assertEqual(len(configurations), 2 if path.name == 'control.py' else 1)
-                for configuration in configurations:
-                    self.assertIsInstance(configuration.args[0], ast.Call)
-                    self.assertEqual(configuration.args[0].func.id, 'client_context')
+                self.assertFalse(any(isinstance(c.func, ast.Attribute) and c.func.attr == 'tls_set_context' for c in calls))
 
 
 if __name__ == '__main__':

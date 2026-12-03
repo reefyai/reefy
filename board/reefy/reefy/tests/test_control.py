@@ -6,6 +6,7 @@ with a minimal paho stub so they also run in the paho-less test image."""
 import ast
 import importlib.util
 import json
+import tempfile
 from pathlib import Path
 import sys
 import types
@@ -46,6 +47,43 @@ def _load_control_module():
     with mock.patch.dict(sys.modules, modules):
         module_spec.loader.exec_module(module)
     return module
+
+
+class IdentityResetTests(unittest.TestCase):
+    def test_identity_reset_removes_pq_keys_but_preserves_apps_and_storage(self):
+        control = _load_control_module()
+        from reefy import identity_migration
+        migration_lock = identity_migration.migration_lock
+        plane = object.__new__(control.ControlPlane)
+        plane.client = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            identity = state / 'identity/synthetic-generation'
+            identity.mkdir(parents=True)
+            (identity / 'pq.key').write_text('synthetic-private-key')
+            (state / 'identity/active').write_text('synthetic-generation')
+            for filename in ('device-uuid', 'device.crt', 'device.key'):
+                (state / filename).write_text('synthetic-old-identity')
+            for filename in ('app-data', 'storage-key'):
+                (state / filename).write_text('synthetic-preserved')
+            join = control.os.path.join
+            rmtree = control.shutil.rmtree
+            def local_join(base, *parts):
+                return join(str(state) if base == '/mnt/reefy-data/state' else base, *parts)
+            def local_remove(path, **kwargs):
+                if str(path).startswith(str(state) + '/'):
+                    return rmtree(path, **kwargs)
+                self.assertEqual(path, '/var/lib/tailscale')
+            with mock.patch.object(control.os.path, 'join', side_effect=local_join), \
+                    mock.patch.object(control.shutil, 'rmtree', side_effect=local_remove), \
+                    mock.patch.object(identity_migration, 'migration_lock', side_effect=lambda path: migration_lock(state)), \
+                    mock.patch.object(control.subprocess, 'run'):
+                plane._reset_identity()
+            self.assertFalse((state / 'identity').exists())
+            for filename in ('device-uuid', 'device.crt', 'device.key'):
+                self.assertFalse((state / filename).exists())
+            for filename in ('app-data', 'storage-key'):
+                self.assertEqual((state / filename).read_text(), 'synthetic-preserved')
 
 
 class StorageRecoveryFailureTests(unittest.TestCase):
