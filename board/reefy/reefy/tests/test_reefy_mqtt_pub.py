@@ -71,6 +71,7 @@ class PublishConfirmationTests(unittest.TestCase):
 
         with mock.patch.object(
                 reefy_mqtt_pub, 'load_config', return_value=config), \
+                mock.patch.object(reefy_mqtt_pub, 'client_context'), \
                 mock.patch.object(
                     reefy_mqtt_pub.os.path, 'exists', return_value=True), \
                 mock.patch('builtins.open',

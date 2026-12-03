@@ -21,12 +21,12 @@ import threading
 import tarfile
 import tempfile
 import time
-import ssl
 import uuid as uuid_mod
 from io import BytesIO
 
 # Shared, dependency-free helpers (no paho) used across roles.
 from reefy import shared
+from reefy.mqtt_tls import client_context
 from reefy import startup_timing
 from reefy.compatibility import load_manifest
 from reefy.shared import _part_dev, log
@@ -2089,13 +2089,7 @@ class ControlPlane:
         """Start MQTT client loop"""
         # Configure TLS/mTLS
         try:
-            self.client.tls_set(
-                ca_certs=self.ca_cert,
-                certfile=self.client_cert,
-                keyfile=self.client_key,
-                cert_reqs=ssl.CERT_REQUIRED,
-                tls_version=ssl.PROTOCOL_TLSv1_2
-            )
+            self.client.tls_set_context(client_context(self.ca_cert, self.client_cert, self.client_key))
         except Exception as e:
             log('mqtt', f'TLS configuration failed: {e}')
             log('mqtt', f'CA: {self.ca_cert}')
@@ -2151,13 +2145,7 @@ class ControlPlane:
                 print("[mqtt] Client setup failed, exiting")
                 sys.exit(1)
             try:
-                self.client.tls_set(
-                    ca_certs=self.ca_cert,
-                    certfile=self.client_cert,
-                    keyfile=self.client_key,
-                    cert_reqs=ssl.CERT_REQUIRED,
-                    tls_version=ssl.PROTOCOL_TLSv1_2
-                )
+                self.client.tls_set_context(client_context(self.ca_cert, self.client_cert, self.client_key))
             except Exception as e:
                 log('mqtt', f'TLS reconfiguration failed: {e}')
                 sys.exit(1)

@@ -14,9 +14,15 @@ Config and certs are loaded from /mnt/reefy-data/state/.
 
 import json
 import os
-import ssl
 import sys
 import time
+
+for reefy_lib in ('/usr/lib/reefy', os.path.abspath(os.path.join(
+        os.path.dirname(__file__), '..', 'lib', 'reefy'))):
+    if reefy_lib not in sys.path:
+        sys.path.insert(0, reefy_lib)
+
+from reefy.mqtt_tls import client_context
 
 try:
     import paho.mqtt.client as mqtt
@@ -92,13 +98,7 @@ def main():
     except (AttributeError, TypeError):
         client = mqtt.Client(transport=transport)
 
-    client.tls_set(
-        ca_certs=ca_cert,
-        certfile=device_cert,
-        keyfile=device_key,
-        cert_reqs=ssl.CERT_REQUIRED,
-        tls_version=ssl.PROTOCOL_TLSv1_2,
-    )
+    client.tls_set_context(client_context(ca_cert, device_cert, device_key))
 
     if transport == 'websockets':
         ws_path = config.get('MQTT_WS_PATH', '/mqtt')

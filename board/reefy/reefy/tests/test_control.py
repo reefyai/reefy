@@ -104,6 +104,7 @@ class ConnectionOwnershipTests(unittest.TestCase):
         instance._start_tailscale_monitor = mock.Mock()
         instance._start_control_varlink = mock.Mock()
         with mock.patch.object(control.threading, 'Thread') as thread, \
+                mock.patch('reefy.mqtt_tls.ssl.SSLContext'), \
                 mock.patch.object(control.subprocess, 'Popen') as process:
             with self.assertRaises(KeyboardInterrupt):
                 instance.run()

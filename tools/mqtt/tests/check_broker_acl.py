@@ -48,10 +48,13 @@ def receive(sock):
 
 def check(args, credential, action, topic, allowed):
     context = ssl.create_default_context(cafile=str(args.certs / 'ca.crt'))
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(str(args.certs / f'{credential}.crt'),
                             str(args.certs / f'{credential}.key'))
     with socket.create_connection((args.host, args.port), timeout=5) as raw:
         with context.wrap_socket(raw, server_hostname=args.host) as sock:
+            if sock.version() != 'TLSv1.3':
+                raise AssertionError('Test broker did not negotiate TLS 1.3')
             def send(header, payload):
                 sock.sendall(bytes([header]) + varint(len(payload)) + payload)
 
