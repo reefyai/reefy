@@ -278,9 +278,7 @@ apply finishes pool, LV and filesystem growth even when the added disks are
 already VG members. Neither selected member is reformatted on that retry;
 completed growth is idempotent. No shrink or automatic rollback is attempted.
 
-Durable component E2E coverage lives in Reefy Service's
-`tests/system/test_storage_expansion.py`, run by its Storage expansion E2E
-GitHub Actions workflow. It uses the established QEMU harness and synthetic
+Durable component E2E coverage uses the established QEMU harness and synthetic
 LUKS disks, with exact baseline/candidate Python source overlays on immutable
 Reefy firmware. It covers the baseline failure, XFS and ext4 layouts,
 incompatible-disk refusal, interrupted growth, unchanged keys and data,

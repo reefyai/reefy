@@ -279,7 +279,7 @@ excluded from speedup claims. Preparation and scoped synthetic DNS maintenance
 are outside the matched clocks. The copied runner was restored to its private
 reservation with cache/workspace preserved; the publisher remains repository
 scoped. No merge, default-worker-count change, backend deploy or fleet reconcile
-was performed. Full commands, source pins and evidence locations are recorded
-in Reefy Service's `docs/E2E-SPEEDUP.md` and draft PR 202; firmware draft PR 86
-contains the paired qualification notes. Later documentation-only commits do
+was performed. Full commands, source pins and evidence locations are retained with the
+private qualification artifacts; firmware draft PR 86 contains the paired
+qualification notes. Later documentation-only commits do
 not replace the measured functional source above.

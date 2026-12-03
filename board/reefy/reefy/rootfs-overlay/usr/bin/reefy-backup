@@ -644,8 +644,7 @@ def backup_instance(inst, keep_last):
         # already prefixed with the volume name where appropriate, so we
         # pass them through unchanged. Owning this list cloud-side means
         # changing the baseline doesn't need a firmware rollout - devices
-        # stay dumb consumers of whatever the backend ships. See
-        # reefy-service APP-SPEC.md "Backup Excludes" for the rationale.
+        # consume the exclusions selected by the backend.
         exclude_args = []
         for pattern in inst.get('excludes', []) or []:
             exclude_args += ['--exclude', f'sh:{pattern}']

@@ -3,7 +3,7 @@ name: reefy python unit tests
 # Fast, host-only checks for the reefy device-agent package. Runs on
 # trusted self-hosted runners: syntax, the paho isolation property,
 # and the stdlib-unittest suite. The full
-# behavioural gate is the e2e suite in reefy-service.
+# behavioural gate is the complete device E2E suite.
 on:
   push:
     branches: [main]

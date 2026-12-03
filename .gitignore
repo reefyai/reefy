@@ -4,5 +4,6 @@
 __pycache__/
 *.pyc
 
-# Local operator instructions may contain private deployment context.
-/AGENTS.md
+# Shared AGENTS.md is tracked; private operator instructions stay local.
+.reefy-local/
+AGENTS.override.md
