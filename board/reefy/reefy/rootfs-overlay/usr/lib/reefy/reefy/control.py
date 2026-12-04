@@ -76,6 +76,7 @@ class ControlPlane:
         self._latest_apply_request_id = None
         self._subscribe_confirmed = threading.Event()
         self._identity_migration_started = False
+        self._identity_wakeup = threading.Event()
         # path -> fair-share cap (% of pool) for contained volumes. Set
         # from desired-state on each apply / boot-mount; consumed by
         # _ensure_volume_lv to size the thin LV's virtualsize so one
@@ -439,31 +440,48 @@ class ControlPlane:
 
     def on_subscribe(self, client, userdata, mid, granted_qos, *args):
         log('mqtt', f'Subscribe confirmed: mid={mid}, granted_qos={granted_qos}')
+        first_ack = not self._subscribe_confirmed.is_set()
         self._subscribe_confirmed.set()
-        if self.mode == 'device' and not self._identity_migration_started:
+        if first_ack or not self._identity_migration_started:
+            self._start_identity_maintenance()
+
+    def _start_identity_maintenance(self):
+        if getattr(self, 'mode', None) != 'device':
+            return
+        self._identity_wakeup.set()
+        if not self._identity_migration_started:
             self._identity_migration_started = True
             threading.Thread(target=self._migrate_identity, daemon=True,
-                             name='identity-migration').start()
+                             name='identity-maintenance').start()
 
-    def _migrate_identity(self):
+    def _maintain_identity_once(self):
         from reefy.identity_migration import active_bundle, migrate as recover_legacy
         from reefy.identity_mtls import PROFILE, migrate, needs_migration
-        while not getattr(self, '_identity_resetting', False):
-            try:
-                if self.client.is_connected() and self._subscribe_confirmed.is_set():
-                    metadata = active_bundle(self.client_cert, self.client_key)[2]
-                    legacy_recovery = bool(metadata and metadata['profile'] != PROFILE
-                                           and metadata['needs_activation'])
-                    changed = (recover_legacy(self) if legacy_recovery else
-                               migrate(self) if needs_migration(self.client_cert, self.client_key) else False)
-                    if changed:
-                        log('mqtt', 'Device identity migration activated')
-                        subprocess.run(['systemctl', 'try-restart', 'reefy-log-publisher.service',
+        metadata = active_bundle(self.client_cert, self.client_key)[2]
+        if not needs_migration(self.client_cert, self.client_key):
+            return False
+        if metadata and metadata['profile'] == PROFILE:
+            from reefy.identity_recovery import renew
+            changed = renew(self)
+        elif self.client.is_connected() and self._subscribe_confirmed.is_set():
+            legacy_recovery = bool(metadata and metadata['needs_activation'])
+            changed = recover_legacy(self) if legacy_recovery else migrate(self)
+        else:
+            return True
+        if changed:
+            log('mqtt', 'Device identity maintenance activated')
+            subprocess.run(['systemctl', 'try-restart', 'reefy-log-publisher.service',
                             'reefy-metrics-publisher.service'], capture_output=True, timeout=30)
-                        self.client.disconnect()
-            except Exception as error:
-                log('mqtt', f'Identity migration deferred ({type(error).__name__})')
-            time.sleep(60)
+            self.client.disconnect()
+            # An ACK recovered after a long offline period can itself be expired.
+            return needs_migration(self.client_cert, self.client_key)
+        return True
+
+    def _migrate_identity(self):
+        from reefy.identity_maintenance import run
+        run(self._maintain_identity_once, self._identity_wakeup,
+            lambda: getattr(self, '_identity_resetting', False),
+            lambda error: log('mqtt', f'Identity maintenance deferred ({type(error).__name__})'))
 
     def _handle_bootstrap_connect(self, client):
         """Bootstrap mode: Generate CSR, register, and wait for provisioning"""
@@ -1067,6 +1085,8 @@ class ControlPlane:
         print("[mqtt] Reset identity — removing device certs, restarting in bootstrap mode")
         from reefy.identity_migration import migration_lock
         self._identity_resetting = True
+        if hasattr(self, '_identity_wakeup'):
+            self._identity_wakeup.set()
         state_dir = '/mnt/reefy-data/state'
         # A new owner must never inherit the previous owner's tailnet identity.
         subprocess.run(['systemctl', 'stop', 'tailscaled.service'], capture_output=True)
@@ -2119,6 +2139,7 @@ class ControlPlane:
 
     def run(self):
         """Start MQTT client loop"""
+        self._start_identity_maintenance()
         # Configure TLS/mTLS
         try:
             configure_client(self.client, self.ca_cert, self.client_cert, self.client_key)

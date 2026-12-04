@@ -54,7 +54,7 @@ def curl_policy(url, *, domain=None):
             '--tls13-ciphers', 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256']
 
 
-def open_url(request, *, timeout=60, domain=None):
+def open_url(request, *, timeout=60, domain=None, allow_redirects=True):
     """Preserve strict policy through redirects, including external download hosts."""
     domain = domain or deployment_domain()
     initial = request.full_url if isinstance(request, urllib.request.Request) else request
@@ -73,6 +73,8 @@ def open_url(request, *, timeout=60, domain=None):
 
     class RedirectGuard(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not allow_redirects:
+                raise HTTPSPolicyError('HTTPS redirects are not permitted for this request')
             strict[0] = strict[0] or managed_url(req.full_url, domain=domain) or managed_url(newurl, domain=domain)
             parsed = urllib.parse.urlsplit(newurl)
             if strict[0] and (parsed.scheme != 'https' or parsed.username is not None):

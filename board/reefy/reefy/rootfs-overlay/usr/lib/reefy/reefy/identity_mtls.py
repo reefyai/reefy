@@ -9,7 +9,7 @@ import time
 import uuid
 
 from reefy.https_tls import deployment_domain
-from reefy.identity_migration import atomic, b64, command, migration_lock, active_bundle
+from reefy.identity_migration import atomic, b64, command, migration_lock, active_bundle, fsync_directory
 
 PROFILE = 'mldsa65-mtls-v1'
 DOMAIN = b'reefy-device-mtls-v1\n'
@@ -66,8 +66,16 @@ def _prepare_bundle(root, control):
         generation = pending.read_text().strip()
         if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', generation):
             raise ValueError('Invalid PQ candidate generation')
-        bundle = root/generation
-        return bundle, json.loads((bundle/'request.json').read_text())
+        _, _, selected = active_bundle(control.client_cert, control.client_key)
+        if (selected and selected['profile'] == PROFILE and not selected['needs_activation']
+                and selected['generation'] == generation):
+            # Older cleanup ordering could leave this already committed marker.
+            # It must not pin the next renewal to a superseded predecessor.
+            pending.unlink()
+            fsync_directory(root)
+        else:
+            bundle = root/generation
+            return bundle, json.loads((bundle/'request.json').read_text())
     cert, key, previous = active_bundle(control.client_cert, control.client_key)
     generation = str(uuid.uuid4())
     bundle = root/generation
@@ -170,7 +178,7 @@ def needs_migration(certfile, keyfile):
         return True
     # Renew before expiry even while a healthy MQTT connection stays open.
     import subprocess
-    result = subprocess.run(['openssl', 'x509', '-checkend', str(14*86400),
+    result = subprocess.run(['openssl', 'x509', '-checkend', str(30*86400),
                              '-noout', '-in', str(cert)], capture_output=True, timeout=15)
     return result.returncode != 0
 
@@ -213,8 +221,10 @@ def migrate(control):
         if response.get('result') != {'generation': generation, 'activated': True}:
             return False
         atomic(root/'active', generation.encode())
-        intent.unlink()
         (root/'mtls-candidate').unlink(missing_ok=True)
+        fsync_directory(root)
+        intent.unlink()
+        fsync_directory(root)
         return True
 
 
