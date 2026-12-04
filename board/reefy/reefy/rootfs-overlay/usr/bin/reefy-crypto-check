@@ -1,0 +1,8 @@
+#!/usr/bin/python3
+"""Print read-only evidence of the device's active crypto state."""
+import sys
+sys.path.insert(0, '/usr/lib/reefy')
+from reefy.crypto_check import main
+
+if __name__ == '__main__':
+    sys.exit(main())
