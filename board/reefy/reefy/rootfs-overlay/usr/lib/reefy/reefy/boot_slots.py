@@ -158,6 +158,8 @@ def check_fit(payload, destination):
         raise RuntimeError('Destination is not a verified boot ESP')
     if Path(payload).stat().st_size + 16 * MIB > size:
         raise RuntimeError('Firmware exceeds destination slot capacity')
+    from reefy.identity_mtls import ensure_update_compatible
+    ensure_update_compatible(payload)
 
 
 def main():

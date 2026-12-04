@@ -74,8 +74,10 @@ def active_bundle(certfile, keyfile):
     if certfile.name!='device.crt' or keyfile!=certfile.with_name('device.key'):
         return certfile,keyfile,None
     root=certfile.parent/'identity'
-    pointer=root/'active'
-    recovering = False
+    pointer=root/'mtls-activation-intent'
+    recovering = pointer.exists()
+    if not recovering:
+        pointer=root/'active'
     if not pointer.exists():
         # A service activation may commit while its acknowledgment is lost.
         # Persisted intent selects the already trial-authenticated PQ candidate
@@ -89,7 +91,7 @@ def active_bundle(certfile, keyfile):
         raise ValueError('Invalid active credential generation')
     bundle=root/generation
     metadata=json.loads((bundle/'metadata.json').read_text())
-    if metadata.get('generation')!=generation or metadata.get('profile')!=PROFILE:
+    if metadata.get('generation')!=generation or metadata.get('profile') not in (PROFILE, 'mldsa65-mtls-v1'):
         raise ValueError('Incomplete active credential generation')
     return bundle/'device.crt',bundle/'device.key',dict(metadata,bundle=str(bundle),needs_activation=recovering)
 
@@ -108,7 +110,14 @@ def configure(client, ca_certs, certfile, keyfile):
     """Use the shared TLS policy and add fresh PQ proof only for migrated keys."""
     from reefy.mqtt_tls import client_context
     selected_cert,selected_key,metadata=active_bundle(certfile,keyfile)
-    client.tls_set_context(client_context(str(ca_certs),str(selected_cert),str(selected_key)))
+    direct = bool(metadata and metadata['profile']=='mldsa65-mtls-v1')
+    client._reefy_mqtt_endpoint = None
+    if direct:
+        from reefy.identity_mtls import validate_metadata
+        target = validate_metadata(metadata)
+        ca_certs = Path(metadata['bundle'])/'server-trust.crt'
+        client._reefy_mqtt_endpoint = dict(target)
+    client.tls_set_context(client_context(str(ca_certs),str(selected_cert),str(selected_key), require_pq=direct))
     if metadata:
         if not client._client_id:
             # One-shot publishers previously let the broker assign an ID.
@@ -116,9 +125,12 @@ def configure(client, ca_certs, certfile, keyfile):
             client._client_id=('reefy-pub-'+metadata['device_uuid']+'-'+secrets.token_hex(8)).encode()
         def before_connect(connection, userdata):
             clientid=connection._client_id.decode('utf-8')
-            connection.username_pw_set(metadata['public_id'],proof(metadata['bundle'],
-                device_uuid=metadata['device_uuid'],public_id=metadata['public_id'],
-                generation=metadata['generation'],clientid=clientid))
+            if direct:
+                connection.username_pw_set(metadata['public_id'])
+            else:
+                connection.username_pw_set(metadata['public_id'],proof(metadata['bundle'],
+                    device_uuid=metadata['device_uuid'],public_id=metadata['public_id'],
+                    generation=metadata['generation'],clientid=clientid))
         client.on_pre_connect=before_connect
 
 
