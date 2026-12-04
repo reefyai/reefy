@@ -6,6 +6,8 @@ from unittest import mock
 
 import _bootstrap
 from reefy import boot_slots as slots
+from reefy import identity_mtls
+from test_identity_mtls import image as identity_image
 
 
 class SlotTests(unittest.TestCase):
@@ -58,3 +60,29 @@ class SlotTests(unittest.TestCase):
                     slots.check_fit(payload, 'synthetic')
             with mock.patch.object(slots, 'run', side_effect=[str(512 * slots.MIB), str(__import__('uuid').UUID(bytes_le=slots.ESP_TYPE))]):
                 slots.check_fit(payload, 'synthetic')
+
+
+    def test_capacity_refusal_remains_specific_after_identity_migration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / 'synthetic-oversized.efi'
+            with payload.open('wb') as stream:
+                stream.truncate(513 * slots.MIB)
+            with mock.patch.object(identity_mtls, 'active_bundle',
+                                   return_value=(None, None, {'profile': identity_mtls.PROFILE})), \
+                    mock.patch.object(slots, 'run', side_effect=[
+                        str(512 * slots.MIB), str(__import__('uuid').UUID(bytes_le=slots.ESP_TYPE))]):
+                with self.assertRaisesRegex(RuntimeError, 'Firmware exceeds destination slot capacity'):
+                    slots.check_fit(payload, 'synthetic')
+
+    def test_fitting_image_still_requires_active_identity_capability(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / 'synthetic-incompatible.efi'
+            original = identity_image(b'unsupported-profile\n')
+            payload.write_bytes(original)
+            with mock.patch.object(identity_mtls, 'active_bundle',
+                                   return_value=(None, None, {'profile': identity_mtls.PROFILE})), \
+                    mock.patch.object(slots, 'run', side_effect=[
+                        str(512 * slots.MIB), str(__import__('uuid').UUID(bytes_le=slots.ESP_TYPE))]):
+                with self.assertRaisesRegex(ValueError, 'cannot preserve the active post-quantum identity'):
+                    slots.check_fit(payload, 'synthetic')
+            self.assertEqual(payload.read_bytes(), original)

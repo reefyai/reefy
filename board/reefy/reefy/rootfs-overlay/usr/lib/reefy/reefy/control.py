@@ -26,7 +26,8 @@ from io import BytesIO
 
 # Shared, dependency-free helpers (no paho) used across roles.
 from reefy import shared
-from reefy.mqtt_tls import configure_client
+from reefy.mqtt_tls import configure_client, connect_client
+from reefy.https_tls import curl_policy
 from reefy import startup_timing
 from reefy.compatibility import load_manifest
 from reefy.shared import _part_dev, log
@@ -445,23 +446,24 @@ class ControlPlane:
                              name='identity-migration').start()
 
     def _migrate_identity(self):
-        from reefy.identity_migration import active_bundle, migrate
+        from reefy.identity_migration import active_bundle, migrate as recover_legacy
+        from reefy.identity_mtls import PROFILE, migrate, needs_migration
         while not getattr(self, '_identity_resetting', False):
             try:
-                metadata = active_bundle(self.client_cert, self.client_key)[2]
-                if metadata and not metadata['needs_activation']:
-                    return
-                if self.client.is_connected() and self._subscribe_confirmed.is_set() and migrate(self):
-                    log('mqtt', 'Device identity migration activated')
-                    # Sidecars with long-lived connections must select the new
-                    # bundle within the broker's bounded legacy overlap.
-                    subprocess.run(['systemctl', 'try-restart', 'reefy-log-publisher.service',
-                        'reefy-metrics-publisher.service'], capture_output=True, timeout=30)
-                    self.client.disconnect()
-                    return
+                if self.client.is_connected() and self._subscribe_confirmed.is_set():
+                    metadata = active_bundle(self.client_cert, self.client_key)[2]
+                    legacy_recovery = bool(metadata and metadata['profile'] != PROFILE
+                                           and metadata['needs_activation'])
+                    changed = (recover_legacy(self) if legacy_recovery else
+                               migrate(self) if needs_migration(self.client_cert, self.client_key) else False)
+                    if changed:
+                        log('mqtt', 'Device identity migration activated')
+                        subprocess.run(['systemctl', 'try-restart', 'reefy-log-publisher.service',
+                            'reefy-metrics-publisher.service'], capture_output=True, timeout=30)
+                        self.client.disconnect()
             except Exception as error:
                 log('mqtt', f'Identity migration deferred ({type(error).__name__})')
-            time.sleep(300)
+            time.sleep(60)
 
     def _handle_bootstrap_connect(self, client):
         """Bootstrap mode: Generate CSR, register, and wait for provisioning"""
@@ -882,7 +884,7 @@ class ControlPlane:
 
         try:
             subprocess.run([
-                'curl', '-f', '-o', '/tmp/bootstrap.tar.gz',
+                'curl', *curl_policy(bundle_url), '-f', '-o', '/tmp/bootstrap.tar.gz',
                 '-H', f'X-Device-UUID: {uuid}',
                 bundle_url
             ], check=True, capture_output=True, text=True)
@@ -1150,7 +1152,7 @@ class ControlPlane:
             log('mqtt', f'Downloading image to {download_path}')
             try:
                 result = subprocess.run(
-                    ['curl', '-fSL',
+                    ['curl', *curl_policy(image_url), '-fSL',
                      '--retry', '5',
                      '--retry-all-errors',
                      '--retry-delay', '5',
@@ -1272,7 +1274,7 @@ class ControlPlane:
             os.makedirs('/mnt/reefy-data/cache', exist_ok=True)
 
             subprocess.run([
-                'curl', '-f', '-o', bundle_path,
+                'curl', *curl_policy(bundle_url), '-f', '-o', bundle_path,
                 '-H', f'X-Device-UUID: {self.device_uuid}',
                 bundle_url
             ], check=True, capture_output=True, text=True)
@@ -1561,7 +1563,7 @@ class ControlPlane:
             # -C - + --retry means each retry resumes from the current
             # local size instead of re-downloading from byte 0.
             result = subprocess.run(
-                ['curl', '-f', '-L', '-C', '-',
+                ['curl', *curl_policy(url), '-f', '-L', '-C', '-',
                  '--retry', '5', '--retry-delay', '5',
                  '--retry-all-errors', '--retry-max-time', '300',
                  '-o', download_path, url],
@@ -2163,7 +2165,7 @@ class ControlPlane:
             log('mqtt', f'Connecting to {self.broker}:{self.port} (transport={self.transport})')
             self._last_disconnect_ts = 0
             try:
-                self.client.connect(self.broker, self.port, keepalive=30)
+                connect_client(self.client, self.broker, self.port, keepalive=30)
                 self._run_network_loop(self.client)
             except Exception as e:
                 log('mqtt', f'Connection error: {e}')

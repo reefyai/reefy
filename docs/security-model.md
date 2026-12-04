@@ -151,19 +151,18 @@ Reviewers can also clone the repository at the attested commit, initialize the r
 
 - Tailscale 1.106.3 supports hybrid ML-KEM-768 WireGuard handshakes between
   compatible peers.
-- Device MQTT clients require TLS 1.3 with mutual certificate authentication,
-  trusted CA verification and hostname validation. Real mTLS and broker tests
-  verify successful connections and rejection of incompatible protocols or
-  invalid certificates.
-- Automatic identity migration generates RSA-4096 and ML-DSA-65 keys on the
-  device. After activation, every MQTT connection requires a fresh, one-use
-  ML-DSA-65 proof. Migration preserves the device record, ownership, applications
-  and data, including recovery from interrupted activation.
+- Upgraded devices automatically migrate to ML-DSA-65 MQTT certificates and
+  trust chains. The dedicated endpoint requires TLS 1.3, X25519MLKEM768 and
+  AES-256-GCM or ChaCha20-Poly1305. Legacy RSA devices remain supported until
+  they upgrade and activate their new identity.
+- Device-owned keys, durable activation intent and bounded credential overlap
+  preserve device identity, ownership, applications and data during migration.
+- Reefy-managed device HTTPS requires TLS 1.3 and X25519MLKEM768 with public CA
+  and hostname validation. Browser and external-provider TLS use their existing
+  authentication and transport policies.
 
-End-to-end tests cover hybrid tunnel handshakes, MQTT authentication, reboot
-persistence, A/B rollback and identity reset with preserved application data.
-The certificate chain remains classical; TLS 1.3 alone does not establish
-post-quantum key exchange.
+Real handshake and mixed-fleet tests verify admission, rejection of classical-only
+connections and invalid certificates, activation recovery and revocation.
 
 ## Security as an ongoing process
 

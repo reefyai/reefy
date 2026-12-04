@@ -210,6 +210,9 @@ jobs:
       - name: Refresh changed firmware and thin tools packages
         run: python3 tools/ci/package-cache.py "$BR_OUTPUT"
 
+      - name: Refresh changed native Python TLS policy
+        run: python3 tools/ci/python-tls-policy.py "$BR_OUTPUT"
+
 
       - name: Refresh Ansible build metadata
         working-directory: buildroot
@@ -300,6 +303,9 @@ jobs:
       - name: Build (post_image.sh loops flavors)
         working-directory: buildroot
         run: bash "$GITHUB_WORKSPACE/tools/ci/logged-build.sh" "$GITHUB_WORKSPACE/tools/ci/build-firmware.sh"
+
+      - name: Verify installed native Python TLS policy
+        run: python3 tools/ci/python-tls-policy.py "$BR_OUTPUT" --verify
 
       - name: Verify compiled systemd feature configuration
         run: python3 tools/ci/systemd-config.py "$BR_OUTPUT" --verify

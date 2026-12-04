@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 
 from reefy import startup_timing as timing
+from reefy.https_tls import open_url
 
 
 DEFAULT_STORE = '/mnt/reefy-data/artifacts'
@@ -264,7 +265,7 @@ class OciSource:
             f'https://{self.registry}{path}', headers=headers)
         try:
             with timing.scope('artifact_download', kind='download'):
-                return urllib.request.urlopen(request, timeout=60)
+                return open_url(request, timeout=60)
         except urllib.error.HTTPError as exception:
             if exception.code != 401 or self.token:
                 raise ArtifactError(
@@ -288,7 +289,7 @@ class OciSource:
                 'scope', f'repository:{self.repository}:pull'),
         })
         try:
-            with urllib.request.urlopen(
+            with open_url(
                     f'{fields["realm"]}?{query}', timeout=30) as response:
                 payload = json.loads(response.read(MAX_METADATA))
         except (OSError, ValueError) as exception:
