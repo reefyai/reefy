@@ -1,4 +1,4 @@
-"""Real OpenSSL proof generation without Python cryptography dependencies."""
+"""Real OpenSSL ML-DSA proof generation and concurrent durable key/CSR creation."""
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -40,8 +40,12 @@ class BootstrapTerminalProofTests(unittest.TestCase):
             public=Path(root)/'terminal.pub'
             public.write_bytes(subprocess.check_output(['openssl','req','-in',str(csr),'-pubkey','-noout']))
             signature=Path(root)/'signature';signature.write_bytes(decode(first.split('.')[2]))
-            verification=subprocess.run(['openssl','dgst','-sha256','-verify',str(public),'-signature',str(signature)],
-                input=first.rsplit('.',1)[0].encode(),capture_output=True)
+            self.assertEqual(first.split('.')[0],'rbp1')
+            self.assertEqual(one['profile'],'mldsa65-bootstrap-terminal-v1')
+            message=Path(root)/'message'
+            message.write_bytes(b'reefy-bootstrap-terminal-v1\n'+decode(first.split('.')[1]))
+            verification=subprocess.run(['openssl','pkeyutl','-verify','-rawin','-pubin','-inkey',str(public),
+                '-sigfile',str(signature),'-in',str(message)],capture_output=True)
             self.assertEqual(verification.returncode,0)
             self.assertNotEqual(terminal.registration_csr(SIBLING),csrs[0])
             self.assertEqual(path.read_bytes(),saved)

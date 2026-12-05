@@ -153,17 +153,19 @@ class TerminalCredentialTransitionTests(unittest.TestCase):
             bridge._sessions['host'] = {'synthetic': 'live-pty'}
             with mock.patch.object(bridge, 'STATE_DIR', str(root)), \
                     mock.patch.object(bridge,'BOOTSTRAP_UUID_PATH',str(root/'bootstrap-uuid')), \
+                    mock.patch('reefy.bootstrap_identity.selected',return_value=(root/'bootstrap.crt',root/'bootstrap.key',{})), \
                     mock.patch.object(bridge, 'load_config', return_value=config), \
                     mock.patch.object(bridge.mqtt, 'Client', side_effect=[old, new]), \
-                    mock.patch.object(bridge, 'client_context') as context, \
+                    mock.patch.object(bridge, 'configure_client') as context, \
                     mock.patch.object(bridge.threading, 'Thread'), \
                     mock.patch.object(bridge, 'kill_session') as kill:
                 bridge.main()
             self.assertEqual(observed, [True, True])
-            old.tls_set_context.assert_called_once_with(context.return_value)
-            new.tls_set_context.assert_called_once_with(context.return_value)
-            self.assertEqual(context.call_args_list[0].args[1], str(root / 'bootstrap.crt'))
-            self.assertEqual(context.call_args_list[1].args[1], str(root / 'device.crt'))
+            self.assertEqual(context.call_count, 2)
+            self.assertIs(context.call_args_list[0].args[0], old)
+            self.assertIs(context.call_args_list[1].args[0], new)
+            self.assertEqual(context.call_args_list[0].args[2], str(root / 'bootstrap.crt'))
+            self.assertEqual(context.call_args_list[1].args[2], str(root / 'device.crt'))
             old.disconnect.assert_called_once()
             new.connect_async.assert_called_once()
             self.assertEqual(kill.call_count, 1)  # final shutdown only
@@ -185,7 +187,7 @@ class TerminalProofConnectionTests(unittest.TestCase):
                   'ca':'synthetic-ca','certificate':'synthetic-certificate','key':'synthetic-key'}
         client=mock.MagicMock()
         with mock.patch.object(bridge.mqtt,'Client',return_value=client), \
-                mock.patch.object(bridge,'client_context'), \
+                mock.patch.object(bridge,'configure_client'), \
                 mock.patch.object(bootstrap_terminal,'connection_proof',side_effect=['proof-one','proof-two']):
             bridge.configured_client(identity)
             client.on_pre_connect(client,None)
@@ -213,6 +215,7 @@ class TerminalBootstrapIdentityTests(unittest.TestCase):
                     'MQTT_CLIENT_KEY':str(root/'bootstrap.key'),'MQTT_CA_CERT':str(root/'ca.crt')}
             with mock.patch.object(bridge,'STATE_DIR',str(root)), \
                     mock.patch.object(bridge,'BOOTSTRAP_UUID_PATH',str(root/'bootstrap-uuid')), \
+                    mock.patch('reefy.bootstrap_identity.selected',return_value=(root/'bootstrap.crt',root/'bootstrap.key',{})), \
                     mock.patch.object(bridge,'load_config',return_value=config):
                 self.assertEqual(bridge.connection_identity()['uuid'],current)
                 (root/'device.crt').write_text('synthetic-adopted')
