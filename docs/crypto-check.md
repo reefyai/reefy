@@ -72,3 +72,24 @@ The coordinated service E2E identity fixture executes the installed command in
 human, JSON and local-only modes and verifies credential and daemon preservation.
 It also exercises colour through a real terminal and checks `NO_COLOR`.
 Host tests generate actual ML-DSA certificates and check key mismatches and expiry.
+
+## Unadopted devices
+
+The same command verifies the new bootstrap identity before adoption. In the
+JSON `mqtt_certificate` check, an activated bootstrap identity reports
+`mode: "bootstrap"`, `profile: "mldsa65-bootstrap-v1"`, and
+`activation_complete: true`. Its public key, certificate signature and chain
+must pass the ML-DSA-65 checks. A passing MQTT connection additionally verifies
+TLS 1.3 and mandatory X25519MLKEM768 using that identity.
+
+The checker selects the active per-boot certificate under
+`/run/reefy/bootstrap-identity/`; inspecting shipped image authorization files
+alone does not establish which certificate the agent uses. Enrollment that has
+not completed reports incomplete evidence. An unadopted device may also lack
+Tailscale enrollment, so inspect individual checks when the overall result is
+incomplete.
+
+Firmware declares crypto support in `protocols.crypto.profiles` inside
+`/usr/share/reefy/compatibility.json`. The initramfs copy and legacy upgrade
+guards are generated from that declaration. This advertises supported protocols;
+the checker verifies the active identity and actual connections.

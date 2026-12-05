@@ -11,20 +11,26 @@ from reefy import identity_migration, identity_mtls
 GENERATION = '11111111-1111-4111-8111-111111111111'
 
 
-def image(marker):
-    name = b'etc/reefy-mtls-policy\0'
-    data = marker
-    fields = [1, 0o100644, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name), 0]
-    cpio = b'070701'+b''.join(f'{field:08x}'.encode() for field in fields)+name
-    cpio += b'\0'*(-len(cpio)%4)+data
+def image_entries(entries):
+    archive = b''
+    for name, data in [*entries, ('TRAILER!!!', b'')]:
+        name = name.encode()+b'\0'
+        fields = [1, 0o100644, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name), 0]
+        archive += b'070701'+b''.join(f'{field:08x}'.encode() for field in fields)+name
+        archive += b'\0'*(-len(archive)%4)+data
+        archive += b'\0'*(-len(archive)%4)
     pe = bytearray(512)
     pe[:2] = b'MZ'
     struct.pack_into('<I', pe, 0x3c, 64)
     pe[64:68] = b'PE\0\0'
-    struct.pack_into('<H', pe, 70, 1)
+    struct.pack_into('<HH', pe, 68, 0x8664, 1)
     pe[88:96] = b'.initrd\0'
-    struct.pack_into('<IIII', pe, 96, len(cpio), 0, len(cpio), 512)
-    return bytes(pe)+cpio
+    struct.pack_into('<IIII', pe, 96, len(archive), 0, len(archive), 512)
+    return bytes(pe)+archive
+
+
+def image(marker):
+    return image_entries([('etc/reefy-mtls-policy', marker)])
 
 
 class DirectIdentityTests(unittest.TestCase):
@@ -64,6 +70,36 @@ class DirectIdentityTests(unittest.TestCase):
         for change in (dict(host='mqtt.synthetic.invalid'),dict(port=True),dict(path='/other'),dict(transport='tcp')):
             with self.assertRaises(ValueError):
                 identity_mtls.validate_metadata(dict(broker=dict(endpoint,**change)))
+
+
+class CanonicalImagePolicyTests(unittest.TestCase):
+    def test_canonical_manifest_and_generated_guards_agree(self):
+        from reefy.compatibility import boot_policy_files
+        manifest = {'manifest_version': 1, 'protocols': {'crypto': {
+            'profiles': ['mldsa65-mtls-v1', 'mldsa65-bootstrap-v1'], 'future': True}}}
+        entries = [('usr/share/reefy/compatibility.json', json.dumps(manifest).encode()),
+                   *boot_policy_files(manifest).items()]
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = Path(tmp)/'candidate.efi'
+            candidate.write_bytes(image_entries(entries))
+            self.assertTrue(identity_mtls._image_policy(candidate))
+            self.assertTrue(identity_mtls._image_policy(candidate, marker='etc/reefy-bootstrap-policy', profile='mldsa65-bootstrap-v1'))
+            candidate.write_bytes(image_entries(entries[:-1]))
+            with self.assertRaisesRegex(ValueError, 'disagree'):
+                identity_mtls._image_policy(candidate)
+            candidate.write_bytes(image_entries(entries+[entries[0]]))
+            with self.assertRaisesRegex(ValueError, 'Duplicate'):
+                identity_mtls._image_policy(candidate)
+
+    def test_invalid_canonical_never_falls_back_to_a_valid_legacy_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = Path(tmp)/'candidate.efi'
+            for value in (b'null', b'{}', b'not-json',
+                          b'{"manifest_version":1,"protocols":{"crypto":null}}'):
+                candidate.write_bytes(image_entries([('usr/share/reefy/compatibility.json', value),
+                    ('etc/reefy-mtls-policy', b'mldsa65-mtls-v1\n')]))
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    identity_mtls._image_policy(candidate)
 
 
 if __name__ == '__main__':

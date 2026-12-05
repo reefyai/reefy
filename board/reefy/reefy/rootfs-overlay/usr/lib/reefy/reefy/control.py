@@ -184,6 +184,8 @@ class ControlPlane:
         device_key = self.config.get('MQTT_DEVICE_KEY', '/mnt/reefy-data/state/device.key')
         bootstrap_cert = self.config.get('MQTT_CLIENT_CERT', '/mnt/reefy/mqtt/bootstrap.crt')
         bootstrap_key = self.config.get('MQTT_CLIENT_KEY', '/mnt/reefy/mqtt/bootstrap.key')
+        from reefy.bootstrap_identity import resume_adoption
+        resume_adoption(self.config,os.path.dirname(device_cert))
 
         if os.path.exists(device_cert) and os.path.exists(device_key):
             self.mode = 'device'
@@ -209,6 +211,10 @@ class ControlPlane:
         if not os.path.exists(self.ca_cert):
             log('mqtt', f'CA certificate not found: {self.ca_cert}, will retry')
             return False
+
+        if self.mode == 'bootstrap':
+            from reefy.bootstrap_identity import wait_ready
+            wait_ready(self)
 
         # Transport: websockets or tcp
         self.transport = self.config.get('MQTT_TRANSPORT', 'websockets')
@@ -318,39 +324,12 @@ class ControlPlane:
             pass
         return "unknown"
 
+    ADOPTION_KEY_PATH = '/mnt/reefy-data/state/device.key'
+
     def _generate_keypair_and_csr(self):
-        """Generate RSA keypair and CSR on device.
-
-        Private key is saved to persistent storage immediately.
-        CSR is returned as PEM string for inclusion in registration message.
-        """
-        state_dir = '/mnt/reefy-data/state'
-        key_path = os.path.join(state_dir, 'device.key')
-
-        # Reconnecting a bootstrap session must not replace the key for
-        # the certificate already being signed or delivered by the server.
-        if not os.path.exists(key_path):
-            subprocess.run([
-                'openssl', 'genrsa', '-out', key_path, '2048'
-            ], check=True, capture_output=True)
-            os.chmod(key_path, 0o600)
-            log('mqtt', f'Generated device key: {key_path}')
-
-        # Generate CSR with hostname as CN (server will override CN with UUID)
-        csr_path = '/tmp/device.csr'
-        subprocess.run([
-            'openssl', 'req', '-new',
-            '-key', key_path,
-            '-out', csr_path,
-            '-subj', f'/O=Reefy/OU=Devices/CN={self.hostname}'
-        ], check=True, capture_output=True)
-
-        with open(csr_path, 'r') as f:
-            csr_pem = f.read()
-        os.unlink(csr_path)
-
-        print("[mqtt] Generated CSR for registration")
-        return csr_pem
+        """Persist one ML-DSA adoption key and exact CSR across reconnects."""
+        from reefy.bootstrap_identity import adoption_csr
+        return adoption_csr(self.ADOPTION_KEY_PATH,self.hostname,bootstrap_uuid=self.bootstrap_uuid)
 
     def on_connect(self, client, userdata, flags, rc, *args):
         # *args handles paho-mqtt v2 extra 'properties' parameter
@@ -446,7 +425,7 @@ class ControlPlane:
             self._start_identity_maintenance()
 
     def _start_identity_maintenance(self):
-        if getattr(self, 'mode', None) != 'device':
+        if getattr(self, 'mode', None) not in ('device', 'bootstrap'):
             return
         self._identity_wakeup.set()
         if not self._identity_migration_started:
@@ -455,6 +434,11 @@ class ControlPlane:
                              name='identity-maintenance').start()
 
     def _maintain_identity_once(self):
+        if self.mode == 'bootstrap':
+            from reefy.bootstrap_identity import ensure
+            if ensure(self):
+                self.client.disconnect()
+            return False
         from reefy.identity_migration import active_bundle, migrate as recover_legacy
         from reefy.identity_mtls import PROFILE, migrate, needs_migration
         metadata = active_bundle(self.client_cert, self.client_key)[2]
@@ -590,6 +574,9 @@ class ControlPlane:
         }
         from reefy.bootstrap_terminal import registration_csr
         reg_data['terminal_csr'] = registration_csr(self.bootstrap_uuid)
+        from reefy.bootstrap_identity import PROFILE, TERMINAL_PROFILE
+        reg_data['bootstrap_profile'] = PROFILE
+        reg_data['terminal_profile'] = TERMINAL_PROFILE
         self._with_compatibility(reg_data)
         device_pw = self._read_device_password()
         if device_pw:
@@ -730,6 +717,11 @@ class ControlPlane:
                 os.remove(stale_path)
                 if _log_prov:
                     _log_prov(f'Removed stale {stale}')
+
+        # Finish owner-authorized direct PQ adoption before selecting device mode.
+        if 'identity_mtls' in payload:
+            from reefy.bootstrap_identity import adopt
+            adopt(self,payload['identity_mtls'],state_dir_path)
 
         # Save certificate and UUID
         state_dir = '/mnt/reefy-data/state'

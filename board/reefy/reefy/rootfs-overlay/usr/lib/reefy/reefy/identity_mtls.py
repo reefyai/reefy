@@ -229,8 +229,11 @@ def migrate(control):
 
 
 
-def _image_policy(path):
-    """Read one private boot marker, without unpacking a rootfs into RAM."""
+def _image_policy_entries(path):
+    """Read bounded policy entries in place, never unpack the rootfs into RAM."""
+    wanted = {'usr/share/reefy/compatibility.json', 'etc/reefy-mtls-policy',
+              'etc/reefy-bootstrap-policy'}
+    entries = {}
     import struct
     with Path(path).open('rb') as source:
         size = source.seek(0, 2)
@@ -278,16 +281,39 @@ def _image_policy(path):
             if data+file_size > length:
                 raise ValueError('Truncated initramfs entry')
             name = read(base+position+110, name_size)
-            if name in (b'etc/reefy-mtls-policy\0', b'./etc/reefy-mtls-policy\0'):
-                return file_size == len(PROFILE)+1 and read(base+data, file_size) == (PROFILE+'\n').encode()
             if name == b'TRAILER!!!\0':
                 break
+            for selected in wanted:
+                if name in ((selected+'\0').encode(), ('./'+selected+'\0').encode()):
+                    if selected in entries or file_size > 65536:
+                        raise ValueError('Duplicate or oversized firmware policy')
+                    entries[selected] = read(base+data, file_size)
             position = (data+file_size+3) & ~3
-    return False
+        else:
+            raise ValueError('Firmware policy archive exceeds entry bound')
+    return entries
+
+
+def _image_policy(path, *, marker='etc/reefy-mtls-policy', profile=PROFILE):
+    from reefy.compatibility import boot_policy_files, crypto_profiles
+    entries = _image_policy_entries(path)
+    declaration = entries.get('usr/share/reefy/compatibility.json')
+    if declaration is not None:
+        manifest = json.loads(declaration)
+        profiles = crypto_profiles(manifest)
+        expected = boot_policy_files(manifest)
+        for name in ('etc/reefy-mtls-policy', 'etc/reefy-bootstrap-policy'):
+            if entries.get(name) != expected.get(name):
+                raise ValueError('Firmware capability and generated policy disagree')
+        return profile in profiles
+    # Previously qualified images expose only their original boot markers.
+    return entries.get(marker) == (profile+'\n').encode()
 
 
 def ensure_update_compatible(path, *, certfile='/mnt/reefy-data/state/device.crt',
                              keyfile='/mnt/reefy-data/state/device.key'):
+    from reefy.bootstrap_identity import ensure_image_compatible
+    ensure_image_compatible(path)
     _, _, current = active_bundle(certfile, keyfile)
     if current and current['profile'] == PROFILE and not _image_policy(path):
         raise ValueError('Firmware cannot preserve the active post-quantum identity')

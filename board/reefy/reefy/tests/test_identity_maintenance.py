@@ -63,6 +63,7 @@ class IdentityMaintenanceTests(unittest.TestCase):
         from reefy import identity_migration, identity_recovery
         module = _load_control_module()
         plane = object.__new__(module.ControlPlane)
+        plane.mode = 'device'
         plane.client_cert, plane.client_key = 'device.crt', 'device.key'
         plane.client = mock.Mock()
         with mock.patch.object(identity_migration, 'active_bundle', return_value=(None, None, {'profile':identity_mtls.PROFILE})), \

@@ -367,7 +367,9 @@ def connection_identity():
     ca = config.get('MQTT_CA_CERT', '/mnt/reefy/mqtt/ca.crt')
     stamps = []
     from reefy.identity_migration import active_bundle
-    selected_cert, selected_key, _ = active_bundle(certificate, key)
+    from reefy.bootstrap_identity import selected
+    chosen = selected(certificate,key) if bootstrap else None
+    selected_cert, selected_key, _ = chosen or active_bundle(certificate, key)
     for path in (str(selected_cert), str(selected_key), ca):
         info = os.stat(path)
         stamps.append((path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))

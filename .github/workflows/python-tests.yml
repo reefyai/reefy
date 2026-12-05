@@ -25,6 +25,7 @@ on:
       - 'board/reefy/reefy/rootfs-overlay/usr/share/varlink/**'
       - 'board/reefy/reefy/tests/**'
       - '.github/workflows/python-tests.yml'
+      - '.github/scripts/prepare-pq-test-openssl.sh'
       - '.github/workflows/firmware-build.yml'
       - 'board/reefy/reefy/provider-publisher-pins'
       - 'board/reefy/reefy/post_build.sh'
@@ -34,6 +35,7 @@ on:
       - 'configs/reefy_defconfig'
       - 'board/reefy/reefy/package-overrides/intel-wifi-firmware.json'
       - '.github/workflows/python-tests.yml'
+      - '.github/scripts/prepare-pq-test-openssl.sh'
       - '.github/workflows/firmware-build.yml'
       - 'board/reefy/reefy/provider-publisher-pins'
       - 'board/reefy/reefy/post_build.sh'
@@ -82,11 +84,17 @@ jobs:
           ov=board/reefy/reefy/rootfs-overlay/usr/lib/reefy
           python -c "import sys; sys.path.insert(0,'$ov'); import reefy.shared, reefy.storage, reefy.dataplane; print('paho-free import OK')"
 
+      - name: Prepare exact stock OpenSSL for host crypto tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential perl curl
+          bash .github/scripts/prepare-pq-test-openssl.sh
+
       - name: unit tests
         run: |
           sudo apt-get update
           sudo apt-get install -y parted gdisk cryptsetup-bin squashfs-tools
-          pip install varlink==31.0.0 pytest
+          pip install varlink==31.0.0 pytest cryptography==51.0.0
           python -m unittest discover -s board/reefy/reefy/tests -v
 
       - name: Artifact and startup concurrency regressions

@@ -109,6 +109,9 @@ def proof(bundle, *, device_uuid, public_id, generation, clientid, audience='mqt
 def configure(client, ca_certs, certfile, keyfile):
     """Use the shared TLS policy and add fresh PQ proof only for migrated keys."""
     from reefy.mqtt_tls import client_context
+    from reefy.bootstrap_identity import configure as configure_bootstrap
+    if configure_bootstrap(client,certfile,keyfile):
+        return
     selected_cert,selected_key,metadata=active_bundle(certfile,keyfile)
     direct = bool(metadata and metadata['profile']=='mldsa65-mtls-v1')
     client._reefy_mqtt_endpoint = None

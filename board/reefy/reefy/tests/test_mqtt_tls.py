@@ -77,7 +77,7 @@ class MQTTTLS(unittest.TestCase):
         foreign = issue('foreign-ca')
         issue('server', ca, server=True)
         issue('expired-server', ca, server=True, expired=True)
-        issue('bootstrap', ca)
+        issue('bootstrap-peer', ca)
         issue('adopted', ca)
         issue('foreign-client', foreign)
 
@@ -165,7 +165,9 @@ class MQTTTLS(unittest.TestCase):
             self.assertNotIn('unexpected', evidence)
 
     def test_terminal_bootstrap_and_adopted_real_paho_roundtrip(self):
-        for role in ('bootstrap', 'adopted'):
+        # Generic certificate transport coverage. The reserved bootstrap.crt
+        # image grant is intentionally not a directly usable MQTT identity.
+        for role in ('bootstrap-peer', 'adopted'):
             with self.subTest(role=role), self.peer(mqtt_peer=True) as (port, evidence):
                 identity = {'uuid': '11111111-1111-4111-8111-111111111111',
                     'bootstrap': False, 'config': {'MQTT_TRANSPORT': 'tcp'},
@@ -193,6 +195,15 @@ class MQTTTLS(unittest.TestCase):
             self.assertEqual(evidence.get('protocol'), 'TLSv1.3')
             self.assertTrue(evidence['certificate'])
             self.assertEqual(evidence.get('payload'), role)
+
+    def test_shared_image_credential_cannot_configure_a_mqtt_device(self):
+        from unittest import mock
+        from reefy import bootstrap_identity
+        from reefy.mqtt_tls import configure_client
+        client=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        with mock.patch.object(bootstrap_identity,'BOOT_UUID',self.root/'absent-boot-uuid'):
+            with self.assertRaisesRegex(ValueError,'enrollment is pending'):
+                configure_client(client,str(self.root/'ca.crt'),str(self.root/'bootstrap.crt'),str(self.root/'bootstrap.key'))
 
     def test_refuses_tls12_server(self):
         with self.peer(version=ssl.TLSVersion.TLSv1_2) as (port, evidence):
