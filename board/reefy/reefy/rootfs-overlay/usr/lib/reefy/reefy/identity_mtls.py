@@ -229,7 +229,7 @@ def migrate(control):
 
 
 
-def _image_policy(path):
+def _image_policy(path, *, marker='etc/reefy-mtls-policy', profile=PROFILE):
     """Read one private boot marker, without unpacking a rootfs into RAM."""
     import struct
     with Path(path).open('rb') as source:
@@ -278,8 +278,8 @@ def _image_policy(path):
             if data+file_size > length:
                 raise ValueError('Truncated initramfs entry')
             name = read(base+position+110, name_size)
-            if name in (b'etc/reefy-mtls-policy\0', b'./etc/reefy-mtls-policy\0'):
-                return file_size == len(PROFILE)+1 and read(base+data, file_size) == (PROFILE+'\n').encode()
+            if name in ((marker+'\0').encode(), ('./'+marker+'\0').encode()):
+                return file_size == len(profile)+1 and read(base+data, file_size) == (profile+'\n').encode()
             if name == b'TRAILER!!!\0':
                 break
             position = (data+file_size+3) & ~3
@@ -288,6 +288,8 @@ def _image_policy(path):
 
 def ensure_update_compatible(path, *, certfile='/mnt/reefy-data/state/device.crt',
                              keyfile='/mnt/reefy-data/state/device.key'):
+    from reefy.bootstrap_identity import ensure_image_compatible
+    ensure_image_compatible(path)
     _, _, current = active_bundle(certfile, keyfile)
     if current and current['profile'] == PROFILE and not _image_policy(path):
         raise ValueError('Firmware cannot preserve the active post-quantum identity')

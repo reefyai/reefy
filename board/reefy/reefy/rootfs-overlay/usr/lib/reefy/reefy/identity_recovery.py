@@ -34,14 +34,14 @@ def _decode(value):
     return base64.b64decode(value+'='*(-len(value)%4), altchars=b'-_', validate=True)
 
 
-def verify_response(operation, request, envelope, trust, domain):
+def verify_response(operation, request, envelope, trust, domain, *, response_domain=RESPONSE_DOMAIN, audience='identity.recovery.'):
     if (not isinstance(envelope, dict) or set(envelope) != {'result', 'server_certificate_pem', 'signature'}
             or not isinstance(envelope['result'], dict)
             or not isinstance(envelope['server_certificate_pem'], str)
             or not 0 < len(envelope['server_certificate_pem']) <= 16000
             or envelope['server_certificate_pem'].count('-----BEGIN CERTIFICATE-----') != 1):
         raise RecoveryError()
-    message = RESPONSE_DOMAIN+canonical(dict(aud='identity.recovery.'+operation,
+    message = response_domain+canonical(dict(aud=audience+operation,
         request_sha256=hashlib.sha256(canonical(request)).hexdigest(), result=envelope['result']))
     with tempfile.TemporaryDirectory(prefix='reefy-recovery-verify-') as directory:
         root = Path(directory)

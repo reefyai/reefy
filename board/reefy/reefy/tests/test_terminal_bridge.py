@@ -153,6 +153,7 @@ class TerminalCredentialTransitionTests(unittest.TestCase):
             bridge._sessions['host'] = {'synthetic': 'live-pty'}
             with mock.patch.object(bridge, 'STATE_DIR', str(root)), \
                     mock.patch.object(bridge,'BOOTSTRAP_UUID_PATH',str(root/'bootstrap-uuid')), \
+                    mock.patch('reefy.bootstrap_identity.selected',return_value=(root/'bootstrap.crt',root/'bootstrap.key',{})), \
                     mock.patch.object(bridge, 'load_config', return_value=config), \
                     mock.patch.object(bridge.mqtt, 'Client', side_effect=[old, new]), \
                     mock.patch.object(bridge, 'configure_client') as context, \
@@ -214,6 +215,7 @@ class TerminalBootstrapIdentityTests(unittest.TestCase):
                     'MQTT_CLIENT_KEY':str(root/'bootstrap.key'),'MQTT_CA_CERT':str(root/'ca.crt')}
             with mock.patch.object(bridge,'STATE_DIR',str(root)), \
                     mock.patch.object(bridge,'BOOTSTRAP_UUID_PATH',str(root/'bootstrap-uuid')), \
+                    mock.patch('reefy.bootstrap_identity.selected',return_value=(root/'bootstrap.crt',root/'bootstrap.key',{})), \
                     mock.patch.object(bridge,'load_config',return_value=config):
                 self.assertEqual(bridge.connection_identity()['uuid'],current)
                 (root/'device.crt').write_text('synthetic-adopted')

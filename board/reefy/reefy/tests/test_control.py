@@ -843,35 +843,24 @@ class ProvisionFailureReplayTests(unittest.TestCase):
 
 class BootstrapKeyReuseTests(unittest.TestCase):
     def test_reconnect_and_control_restart_preserve_key_and_csr(self):
-        import builtins
-        import os
-        import subprocess
         import tempfile
         control = _load_control_module()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            mapping = {'/mnt/reefy-data/state/device.key':str(root/'key'),
-                       '/tmp/device.csr':str(root/'csr')}
-            def redirected(path):
-                return mapping.get(str(path),path)
-            run,opened,chmod,unlink,exists = subprocess.run,builtins.open,os.chmod,os.unlink,os.path.exists
-            def run_crypto(argv,**kwargs):
-                return run([redirected(a) for a in argv],**kwargs)
-            with mock.patch.object(control.subprocess,'run',side_effect=run_crypto), \
-                    mock.patch('builtins.open',side_effect=lambda path,*a,**k:opened(redirected(path),*a,**k)), \
-                    mock.patch.object(control.os,'chmod',side_effect=lambda path,mode:chmod(redirected(path),mode)), \
-                    mock.patch.object(control.os,'unlink',side_effect=lambda path:unlink(redirected(path))), \
-                    mock.patch.object(control.os.path,'exists',side_effect=lambda path:exists(redirected(path))):
+            with mock.patch.object(control.ControlPlane,'ADOPTION_KEY_PATH',str(root/'device.key')):
                 plane = object.__new__(control.ControlPlane)
                 plane.hostname = 'synthetic-bootstrap'
+                plane.bootstrap_uuid = '11111111-1111-4111-8111-111111111111'
                 first = plane._generate_keypair_and_csr()
-                key = (root/'key').read_bytes()
+                key = (root/'device.key').read_bytes()
                 second = plane._generate_keypair_and_csr()
-                self.assertEqual(__import__('hashlib').sha256((root/'key').read_bytes()).hexdigest(),__import__('hashlib').sha256(key).hexdigest())
+                self.assertEqual((root/'device.key').read_bytes(),key)
                 self.assertEqual(first,second)
                 restarted = object.__new__(control.ControlPlane)
                 restarted.hostname = plane.hostname
+                restarted.bootstrap_uuid = plane.bootstrap_uuid
                 self.assertEqual(restarted._generate_keypair_and_csr(),first)
+                self.assertEqual((root/'device.key').stat().st_mode & 0o777,0o600)
 
     def test_bootstrap_commands_subscribe_with_acknowledged_delivery(self):
         control = _load_control_module()

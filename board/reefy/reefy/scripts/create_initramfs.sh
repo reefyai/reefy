@@ -39,6 +39,7 @@ cp "${BR2_EXTERNAL_REEFY_PATH}/board/reefy/reefy/scripts/init" "${INITRAMFS_DIR}
 # Private update guard marker. Publication independently verifies the compiled
 # Python policy bindings before this image is qualified for device migration.
 printf 'mldsa65-mtls-v1\n' > "${INITRAMFS_DIR}/etc/reefy-mtls-policy"
+printf 'mldsa65-bootstrap-v1\n' > "${INITRAMFS_DIR}/etc/reefy-bootstrap-policy"
 
 # cpio initramfs
 pushd "${INITRAMFS_DIR}"

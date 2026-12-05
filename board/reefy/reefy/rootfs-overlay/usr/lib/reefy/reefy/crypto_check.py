@@ -68,7 +68,9 @@ def credentials(config):
         mode = 'bootstrap'
     else:
         mode = 'device'
-    cert, key, metadata = active_bundle(cert, key)
+    from reefy.bootstrap_identity import selected
+    chosen = selected(cert,key) if mode == 'bootstrap' else None
+    cert, key, metadata = chosen or active_bundle(cert,key)
     return cert, key, metadata, mode
 
 
@@ -110,7 +112,7 @@ def inspect_identity(config):
         return row('mqtt_certificate', 'FAIL', 'Active MQTT certificate is invalid or its key does not match', **facts)
     if not facts['activation_complete']:
         return row('mqtt_certificate', 'INCOMPLETE', 'MQTT identity activation is still pending', **facts)
-    if metadata and metadata['profile'] == DIRECT_PROFILE:
+    if metadata and metadata['profile'] in (DIRECT_PROFILE,'mldsa65-bootstrap-v1'):
         bundle = Path(metadata['bundle'])
         chain = [certificate_facts((bundle/name).read_bytes())
                  for name in ('issuer.crt', 'server-trust.crt')]
@@ -170,7 +172,8 @@ def mqtt_connection(config, metadata, *, negative=None):
         device_cert = config.get('MQTT_DEVICE_CERT', str(STATE/'device.crt'))
         device_key = config.get('MQTT_DEVICE_KEY', str(STATE/'device.key'))
         if not Path(device_cert).exists() or not Path(device_key).exists():
-            device_cert, device_key = str(cert), str(key)
+            device_cert = config.get('MQTT_CLIENT_CERT','/mnt/reefy/mqtt/bootstrap.crt')
+            device_key = config.get('MQTT_CLIENT_KEY','/mnt/reefy/mqtt/bootstrap.key')
         configure_client(client, config.get('MQTT_CA_CERT', '/mnt/reefy/mqtt/ca.crt'), device_cert, device_key)
     if config.get('MQTT_TRANSPORT', 'websockets') == 'websockets':
         client.ws_set_options(path=config.get('MQTT_WS_PATH', '/mqtt'))
@@ -197,7 +200,7 @@ def inspect_mqtt(config):
     facts = mqtt_connection(config, metadata)
     if not strong_transport(facts):
         return row('mqtt_connection', 'FAIL', 'MQTT connection did not negotiate the required hybrid encryption', **facts)
-    if not metadata or metadata['profile'] != DIRECT_PROFILE:
+    if not metadata or metadata['profile'] not in (DIRECT_PROFILE,'mldsa65-bootstrap-v1'):
         return row('mqtt_connection', 'INCOMPLETE', 'Connected, but direct ML-DSA-65 mTLS is not active', **facts)
     server = facts['server_certificate']
     if server['public_key'] != 'ML-DSA-65' or server['signature'] != 'ML-DSA-65':
