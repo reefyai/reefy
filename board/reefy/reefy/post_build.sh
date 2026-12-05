@@ -124,6 +124,13 @@ if [ -f "${SSHD_CONFIG}" ]; then
   sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' "${SSHD_CONFIG}"
 fi
 
+# Apply the same hybrid exchange policy to native outbound SSH/Borg sessions.
+SSH_CONFIG="${TARGET_DIR}/etc/ssh/ssh_config"
+if [ -f "${SSH_CONFIG}" ]; then
+  sed -i '/^[[:space:]]*Include[[:space:]]\+\/etc\/ssh\/ssh_config\.d\/\*\.conf/d' "${SSH_CONFIG}"
+  sed -i '1i Include /etc/ssh/ssh_config.d/*.conf' "${SSH_CONFIG}"
+fi
+
 # Remove network-online.target from Docker's unit file.
 # Docker doesn't need network for boot — cached images start offline
 # (--pull missing). Drop-in After= reset doesn't work in systemd 257,
