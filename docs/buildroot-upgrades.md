@@ -9,7 +9,10 @@ pin and Reefy device protocols are unchanged.
 
 `tools/ci/prepare-buildroot.py` verifies the exact revision and refuses tracked
 checkout changes. Host crypto tests use the same OpenSSL source version and
-checksum. Firmware builds use a separate release-specific output directory,
+checksum through the shared `tools/ci/pq-test-openssl.py` builder. Both CI
+wrappers use this helper; cache receipts bind the native recipe, compiler, build
+flags and executable digest, and every reuse verifies real ML-DSA operations.
+Firmware builds use a separate release-specific output directory,
 retaining the shared download and compiler caches and the preceding release's
 output for independent validation. Published qualification evidence keeps its
 original source, run and artifact identities.
