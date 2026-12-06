@@ -10,7 +10,7 @@ spec = importlib.util.spec_from_file_location('prepare_buildroot', Path(__file__
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 ROOT = Path(__file__).resolve().parents[2]
-UPSTREAM = 'bbbdab36565d4941b6b0449a0eedb5aac8a10c2e'
+UPSTREAM = 'fdd5941e9753447802dc5fdcd67da3fc31f86659'
 
 
 class GoToolchainTests(unittest.TestCase):

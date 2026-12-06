@@ -1,50 +1,61 @@
 # Buildroot release upgrades
 
-## Current combined release candidate
+## Current source pin
 
-Linux is pinned to the latest 6.18 LTS patch release, 6.18.64, with matching
-kernel/header archive hashes from kernel.org. The actual source archive was
-checked against that SHA256. All 24 driver files in the Intel Wi-Fi policy are
-byte-identical to the preceding policy; only its kernel reference changes.
-The reproducible-BTF patch applies without fuzz. Provider/kernel ABI checks
-and hardware qualification remain required; matching Wi-Fi inputs do not
-establish GPU compatibility or repair the earlier storage-contention stalls.
+Reefy pins the stable Buildroot 2026.11 release at
+`fdd5941e9753447802dc5fdcd67da3fc31f86659`. Its unmodified package recipes supply
+OpenSSL 3.5.10 LTS, Go 1.27.4 and Python 3.14.10. The existing Linux 6.18.66
+pin and Reefy device protocols are unchanged.
 
-The latest stable Buildroot release is 2026.08.2. Pin the exact upstream
-2026.08.x maintenance snapshot `bbbdab36565d4941b6b0449a0eedb5aac8a10c2e`,
-which contains that release (`cd8011d7c9965e1bcfc9c18d4272943f9c333b68`)
-plus subsequent Go and glibc security updates. Do not rewrite an upstream
-tag or track the branch by name. The 2026.11 series is still a release
-candidate and is not selected.
+`tools/ci/prepare-buildroot.py` verifies the exact revision and refuses tracked
+checkout changes. Host crypto tests use the same OpenSSL source version and
+checksum. Firmware builds use a separate release-specific output directory,
+retaining the shared download and compiler caches and the preceding release's
+output for independent validation. Published qualification evidence keeps its
+original source, run and artifact identities.
 
-| Component | Previous candidate | Combined candidate |
+Sources: [Buildroot release](https://buildroot.org/news.html),
+[pinned OpenSSL recipe](https://gitlab.com/buildroot.org/buildroot/-/blob/fdd5941e9753447802dc5fdcd67da3fc31f86659/package/libopenssl/libopenssl.mk).
+
+## External package and workaround audit
+
+The 2026.11 source supplies Go 1.27.4, Python 3.14.10 and the public CA data
+used by the existing trust checks. Earlier local compiler and CA-data backports
+remain retired; the fail-closed provenance and installed-store checks remain.
+
+| Integration | Upstream 2026.11 | Reefy disposition |
 | --- | --- | --- |
-| Linux LTS | 6.18.63 | 6.18.64 |
-| Buildroot | 2026.08.1 plus Go backport | 2026.08.2 plus pinned stable maintenance |
-| Go | 1.27.3 | 1.27.4 |
-| glibc | 2.44-57-g34106fee6 | 2.44-77-g438677ef4 |
-| systemd | 258.7 | 258.12 |
-| Python | 3.14.8 | 3.14.10 |
-| certifi | 2026.10.18 plus local restoration | 2026.10.23 |
-| pip | 26.1 plus CA backports | 26.2.2 |
+| open-vm-tools | 13.1.0 includes the old declaration fix | Remove the 11.3.5-only GNU C17 override and its warm-rebuild hook. |
+| Tailscale | 1.104.2; merged-bin link handling and module proxy are upstream | Keep unmodified 1.106.3 through the external recipe; use the upstream proxy default. |
+| Python TLS policy | Python 3.14.10 lacks the required policy setters/group report | Keep the existing private bindings to OpenSSL's public APIs. |
+| Intel Wi-Fi | New linux-firmware 20261019 archive | Retain all 34 selected files across 31 families and unchanged kernel-source checks; refresh reviewed payload hashes. |
+| MediaTek USB firmware | Required selections remain absent | Keep the package archive additions. |
+| Public CA installation | Warm installs retain the old Mozilla directory | Keep package-owned cleanup and independent MQTT trust preservation. |
+| ensurepip | Upstream bundles the corrected CA data | Keep verification/provenance without reapplying retired patches. |
+| Ansible/resolvelib and thin-provisioning-tools | No equivalent native recipes | Use Ansible 2.20.12 with native setuptools; retain the narrow wheel metadata patch and other external recipes. |
+| GPU/NPU, Realtek drivers, Borg, mgmt and SEV utilities | No equivalent recipes matching these integrations | Keep the existing packages; native legacy NVIDIA 390.151 does not replace the R595 provider. |
 
-The upstream snapshot already includes the Go security update, so retire
-the local 1.27.3 patch. `tools/ci/prepare-buildroot.py` now verifies the exact
-revision and rejects tracked checkout changes without modifying recipes.
-The newer certifi, pip and ensurepip inputs also replace the old CA backports;
-retain the final installed-bundle refusal checks and private MQTT trust.
-See [the TLS provenance notes](public-tls-trust.md) for their different
-upstream CA snapshots and the retired restoration patch.
+Mgmt's x/tools v0.50.0 importer remains required with Go 1.27's export format;
+the existing real baseline/fixed generator check remains in CI. The Linux
+6.18.66 source pin and matching headers remain explicit choices independent
+of Buildroot's default kernel selection.
 
-These updates are appended to the existing storage/watchdog/build fixes in
-the same release PR. The preceding passing dev qualification remains evidence
-for its original source only. The combined candidate needs a new successful
-firmware/provider build, full six-worker E2E and hardware qualification before
-promotion. Source preparation performs no deployment or live storage change.
+The Intel archive review verifies Buildroot's source checksum, preserves the
+same file names, calibration coverage and kernel source hashes, and runs the
+unchanged pruning/compression verification for target and image outputs. It
+retains rejection of changed inputs and preservation of unrelated firmware.
 
-Sources: [kernel releases](https://www.kernel.org/),
-[Buildroot releases](https://buildroot.org/download.html),
-[pinned stable history](https://gitlab.com/buildroot.org/buildroot/-/commits/bbbdab36565d4941b6b0449a0eedb5aac8a10c2e).
+Ansible 2.20.12 includes upstream maintenance and security fixes and accepts
+native setuptools 84.2.1. The wheel-only build metadata patch remains necessary
+for the native wheel version. The warm-cache guard refreshes only the selected
+Ansible package when its patched metadata is stale; other package outputs remain.
+
+The retained initramfs follows native ELF linkage and required FDO runtime
+library notes, including alternative SONAMEs, recursively within the target
+filesystem. Missing required dependencies stop assembly; optional features are
+excluded. Build artifacts retain per-file dependency reasons, sizes and hashes,
+a complete initramfs inventory and the final CPIO size. Native systemd 262's
+verity helper declares libcryptsetup through these runtime notes.
 
 ## Earlier base-release migration
 
@@ -52,7 +63,7 @@ The original base migration replaced 2025.11.3 with upstream 2026.08
 (`d5180309b1b66ef3b8eaccca70ad69be8e0729a1`).
 Buildroot now supplies python-varlink 32.1.0, so the duplicate external
 recipe is removed without changing the Varlink runtime version.
-Ansible stays at 2.20.3. Relax only its build metadata from
+That migration used Ansible 2.20.3. Relax only its build metadata from
 `wheel == 0.45.1` to `wheel >= 0.45.1`, and declare the setuptools and wheel
 host dependencies explicitly. An isolated build with setuptools 80.9.0 and
 wheel 0.47.0 passes with normal dependency checks enabled. No private wheel
@@ -82,19 +93,14 @@ structure are unchanged from 1.3.2. Verify the generated Cargo archive with
 Buildroot's pinned Cargo toolchain and locked dependencies; do not reuse a
 checksum from an older Cargo archive format or disable download verification.
 
-## open-vm-tools compatibility
+## Earlier open-vm-tools compatibility
 
-Keep open-vm-tools enabled. Buildroot's 11.3.5 source has a known callback
-declaration conflict under GCC 15's new default C23 mode. Compile only this
-package with `-std=gnu17` through
-`board/reefy/reefy/package-overrides/openvmtools.mk`, preserving the preceding compiler's C dialect
-without changing the vendor source. The workflow invalidates an existing
-package configuration that did not include this mode.
-
-[Upstream issue #750](https://github.com/vmware/open-vm-tools/issues/750)
-records the same failure. [The 13.0.0 release notes](https://github.com/vmware/open-vm-tools/blob/stable-13.0.0/ReleaseNotes.md)
-confirm its source fix. Remove the workaround once the upstream Buildroot
-recipe uses a fixed release. Keep the newer GCC for all other packages.
+The earlier 11.3.5 source needed a package-only GNU C17 override under GCC 15.
+Buildroot 2026.11 supplies 13.1.0, which includes the upstream declaration fix,
+so the override and its compiler-mode cache invalidation are retired.
+[Upstream issue #750](https://github.com/vmware/open-vm-tools/issues/750) and
+[the 13.0.0 release notes](https://github.com/vmware/open-vm-tools/blob/stable-13.0.0/ReleaseNotes.md)
+record the original failure and fix.
 
 ## GPU provider refresh
 
@@ -114,7 +120,7 @@ the stock source against the candidate Linux 6.18.64 and the supported GPUs.
 ## Build cache and image versions
 
 Do not reuse a previous Buildroot release's output tree. The firmware
-workflow uses `/buildroot-cache/output-buildroot-2026.08.2-bbbdab36`, retaining the
+workflow uses `/buildroot-cache/output-buildroot-2026.11-fdd5941e`, retaining the
 shared download and compiler caches. The old output directory is preserved
 for independent validation of the preceding release.
 
@@ -184,3 +190,10 @@ retry blindly or proceed to new data-volume creation after an incomplete scan.
 This does not change six-worker E2E execution or the overall adoption deadline.
 A longer command budget accommodates transient startup contention but does
 not establish the cause of a previous timeout.
+
+Native Docker 29 uses containerd image storage on fresh installations. Its
+store is configured separately from Docker's `data-root`, at
+`/mnt/reefy-data/containerd`. Both daemons wait for boot storage setup and
+require a writable supported data filesystem before starting. First adoption
+starts them after persistent storage mounts. Existing Docker image-store
+selection and data are retained across upgrades.

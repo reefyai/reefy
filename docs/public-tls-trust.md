@@ -17,12 +17,11 @@ mounted from the host. Updating host firmware does not update their bundles.
 
 ## Fix
 
-Pin Buildroot to upstream stable maintenance snapshot
-`bbbdab36565d4941b6b0449a0eedb5aac8a10c2e`, which contains the 2026.08.2
-release and subsequent Go/glibc security fixes. This replaces the earlier
-2026.08.1 pin `7fdeadb3b9f12f78e5fccca914d7fef47090ab9a` and its local Go
-backport. It requires a fresh firmware build and lifecycle validation;
-it does not track a moving branch or master and rewrites no upstream tag.
+Pin Buildroot to the exact upstream 2026.11 release
+`fdd5941e9753447802dc5fdcd67da3fc31f86659`, which supplies OpenSSL 3.5.10 LTS
+and the integrated Go/glibc security updates. This supersedes the earlier
+2026.08.2 maintenance snapshot without tracking a moving branch or rewriting
+upstream tags. Existing qualification records retain their original pins.
 
 Upstream ca-certificates `20260816+nmu1` already blacklists
 "emSign ECC Root CA - G3" and "Comodo AAA Services root". The old local

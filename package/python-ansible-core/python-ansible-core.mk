@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-PYTHON_ANSIBLE_CORE_VERSION = 2.20.3
+PYTHON_ANSIBLE_CORE_VERSION = 2.20.12
 PYTHON_ANSIBLE_CORE_SOURCE = ansible_core-$(PYTHON_ANSIBLE_CORE_VERSION).tar.gz
 PYTHON_ANSIBLE_CORE_SITE = https://files.pythonhosted.org/packages/source/a/ansible-core
 PYTHON_ANSIBLE_CORE_SETUP_TYPE = pep517

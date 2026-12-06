@@ -59,4 +59,7 @@ pushd "${INITRAMFS_DIR}"
 find . -print0 | LC_ALL=C sort -z | cpio --null -ov --reproducible --format=newc > "${INITRAMFS}"
 popd
 
+python3 "${SCRIPTS}/initramfs_inventory.py" "${INITRAMFS_DIR}" "${INITRAMFS}" \
+    "${BINARIES_DIR}/initramfs-files.json"
+
 echo Output: "${INITRAMFS}"

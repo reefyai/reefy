@@ -30,7 +30,7 @@ import uuid as uuid_mod
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from io import BytesIO
 
-from reefy import shared
+from reefy import shared, docker_errors
 from reefy.wifi_apply import WifiApply
 from reefy import startup_timing as timing
 from reefy import app_restart
@@ -2537,6 +2537,10 @@ class DataPlane:
                     message=self._bounded_output_tail(output, reason))
             return False
 
+    @staticmethod
+    def _registry_pull_failure_status(compose_path, services, deadline):
+        return docker_errors.missing_image_status(compose_path, services, deadline)
+
     @timing.component('image_pull')
     def _pull_project_images(
             self, compose_path, project_name, services, deadline,
@@ -2573,6 +2577,13 @@ class DataPlane:
                 return False, output, self.APP_RECONCILE_SUPERSEDED
             last_output = output
             classification = self._classify_compose_failure(output)
+            if classification not in ('no_space', 'storage_corruption'):
+                status = self._registry_pull_failure_status(
+                    compose_path, None if pull_all else services, deadline)
+                if status in (401, 403, 404):
+                    classification = 'image_missing'
+                    log('reconciler', f'{project_name}: terminal image failure '
+                        f'confirmed by Docker Engine HTTP {status}')
             reason = self._failure_reason(
                 classification, output, phase='pull')
             if classification in (
@@ -4226,7 +4237,13 @@ Environment=MQTT_PORT={self.port}
             'unauthorized: authentication required',
             'manifest for ',                # "...not found: manifest unknown"
         ]
-        if any(s in o for s in image_missing):
+        # Compatibility only when structured daemon diagnosis is unavailable.
+        # Require the same complete image reference and terminal suffix: a DNS
+        # or local-file 'not found' error must remain retryable.
+        missing_reference = re.search(
+            r'failed to resolve reference "([^"\r\n]+)": \1: not found\s*$',
+            o, re.MULTILINE)
+        if any(s in o for s in image_missing) or missing_reference:
             return 'image_missing'         # bad ref; retrying never helps
         storage_corruption = [
             'failed to register layer',
