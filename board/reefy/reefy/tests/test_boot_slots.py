@@ -11,6 +11,18 @@ from test_identity_mtls import image as identity_image
 
 
 class SlotTests(unittest.TestCase):
+    def test_identical_boot_mount_records_have_one_source(self):
+        for count in (1, 3):
+            with self.subTest(count=count), mock.patch.object(
+                    slots, 'run', return_value='\n'.join(['/dev/synthetic1'] * count)):
+                self.assertEqual(slots.boot_source(), '/dev/synthetic1')
+
+    def test_conflicting_or_missing_boot_mount_records_are_rejected(self):
+        for value in ('', '/dev/synthetic1\n/dev/synthetic2', 'tmpfs'):
+            with self.subTest(value=value), mock.patch.object(slots, 'run', return_value=value):
+                with self.assertRaises(RuntimeError):
+                    slots.boot_source()
+
     def geometry(self, mib=1024, extra=None):
         partitions = {1: {'name': 'reefy-a', 'type': slots.ESP_TYPE,
                           'start': 2048, 'end': 2048 + mib * 2048 - 1}}

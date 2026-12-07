@@ -162,11 +162,21 @@ def check_fit(payload, destination):
     ensure_update_compatible(payload)
 
 
+def boot_source():
+    # Earlier firmware may have stacked identical read-only ESP mounts.
+    # Accept one unambiguous source, never choose a row from conflicting mounts.
+    sources = run(['findmnt', '-rn', '-o', 'SOURCE',
+                   '--mountpoint', '/mnt/reefy']).splitlines()
+    if not sources or len(set(sources)) != 1 or not sources[0].startswith('/dev/'):
+        raise RuntimeError('Cannot identify an unambiguous boot filesystem')
+    return sources[0]
+
+
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == '--check-fit':
         check_fit(sys.argv[2], sys.argv[3])
         return
-    source = run(['findmnt', '-rn', '-o', 'SOURCE', '/mnt/reefy'])
+    source = boot_source()
     parent = run(['lsblk', '-ndo', 'PKNAME', source])
     if not parent or '/' in parent:
         raise RuntimeError('Cannot identify boot disk')

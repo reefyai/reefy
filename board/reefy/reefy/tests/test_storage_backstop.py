@@ -42,6 +42,35 @@ class BackstopTests(unittest.TestCase):
                 self.assertTrue((boot.RUN / 'storage-recovery-failed').exists())
                 marker.unlink()
 
+    def test_runtime_refusal_prevents_recovery_without_overwriting_evidence(self):
+        boot.RUN.mkdir()
+        guard = boot.RUN / 'storage-recovery-failed'
+        guard.write_text('synthetic first discovery failure')
+        with patch.object(boot.subprocess, 'Popen') as launch:
+            launch.return_value.wait.return_value = 0
+            self.assertEqual(boot.supervise(['must-not-execute']), 1)
+            launch.assert_not_called()
+        self.assertEqual(guard.read_text(), 'synthetic first discovery failure')
+        self.assertFalse(boot.MARKER.exists())
+        self.assertFalse(boot.PARTIAL.exists())
+
+    def test_child_refusal_blocks_retries_only_for_the_current_boot(self):
+        boot.RUN.mkdir()
+        guard = boot.RUN / 'storage-recovery-failed'
+        command = ('from pathlib import Path; Path(' + repr(str(guard))
+                   + ').write_text("synthetic missing member"); raise SystemExit(1)')
+        self.assertEqual(boot.supervise([sys.executable, '-c', command]), 1)
+        with patch.object(boot.subprocess, 'Popen') as launch:
+            launch.return_value.wait.return_value = 0
+            self.assertEqual(boot.supervise(['must-not-execute']), 1)
+            launch.assert_not_called()
+        self.assertEqual(guard.read_text(), 'synthetic missing member')
+        # /run is fresh after reboot. An earlier discovery refusal must not
+        # create a persistent backstop marker that prevents disk-return recovery.
+        guard.unlink()
+        self.assertEqual(boot.supervise([sys.executable, '-c', 'pass']), 0)
+        self.assertFalse(boot.MARKER.exists())
+
     @unittest.skipUnless(sys.platform == 'linux', 'requires Linux /proc')
     def test_timeout_stops_real_process_group_and_releases_diagnostics(self):
         with patch.object(boot, 'report', return_value=b'{}'), \
@@ -72,6 +101,7 @@ class BackstopTests(unittest.TestCase):
             pass
         for durable in (True, False):
             with self.subTest(durable=durable), \
+                 patch.object(boot, 'RUN', Path(self.temp.name) / ('run-' + str(durable))), \
                  patch.object(boot, 'report', return_value=b'{}'), \
                  patch.object(boot, 'preserve', return_value=durable), \
                  patch.object(boot, 'interrupt', return_value=False), \
