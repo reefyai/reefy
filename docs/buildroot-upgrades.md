@@ -4,8 +4,7 @@
 
 Reefy pins the stable Buildroot 2026.11 release at
 `fdd5941e9753447802dc5fdcd67da3fc31f86659`. Its unmodified package recipes supply
-OpenSSL 3.5.10 LTS, Go 1.27.4 and Python 3.14.10. The existing Linux 6.18.66
-pin and Reefy device protocols are unchanged.
+OpenSSL 3.5.10 LTS, Go 1.27.4 and Python 3.14.10. Reefy selects Linux 6.18.67 LTS independently of the Buildroot release.
 
 `tools/ci/prepare-buildroot.py` verifies the exact revision and refuses tracked
 checkout changes. Host crypto tests use the same OpenSSL source version and
@@ -40,7 +39,7 @@ remain retired; the fail-closed provenance and installed-store checks remain.
 
 Mgmt's x/tools v0.50.0 importer remains required with Go 1.27's export format;
 the existing real baseline/fixed generator check remains in CI. The Linux
-6.18.66 source pin and matching headers remain explicit choices independent
+6.18.67 source pin and matching headers remain explicit choices independent
 of Buildroot's default kernel selection.
 
 The Intel archive review verifies Buildroot's source checksum, preserves the
