@@ -27,6 +27,12 @@
     },
     "rpc": {
       "version": 1
+    },
+    "crypto": {
+      "profiles": [
+        "mldsa65-mtls-v1",
+        "mldsa65-bootstrap-v1"
+      ]
     }
   }
 }

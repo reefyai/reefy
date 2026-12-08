@@ -26,7 +26,8 @@ from io import BytesIO
 
 # Shared, dependency-free helpers (no paho) used across roles.
 from reefy import shared
-from reefy.mqtt_tls import client_context
+from reefy.mqtt_tls import configure_client, connect_client
+from reefy.https_tls import curl_policy
 from reefy import startup_timing
 from reefy.compatibility import load_manifest
 from reefy.shared import _part_dev, log
@@ -74,6 +75,8 @@ class ControlPlane:
         self._latest_apply_lock = threading.Lock()
         self._latest_apply_request_id = None
         self._subscribe_confirmed = threading.Event()
+        self._identity_migration_started = False
+        self._identity_wakeup = threading.Event()
         # path -> fair-share cap (% of pool) for contained volumes. Set
         # from desired-state on each apply / boot-mount; consumed by
         # _ensure_volume_lv to size the thin LV's virtualsize so one
@@ -181,6 +184,8 @@ class ControlPlane:
         device_key = self.config.get('MQTT_DEVICE_KEY', '/mnt/reefy-data/state/device.key')
         bootstrap_cert = self.config.get('MQTT_CLIENT_CERT', '/mnt/reefy/mqtt/bootstrap.crt')
         bootstrap_key = self.config.get('MQTT_CLIENT_KEY', '/mnt/reefy/mqtt/bootstrap.key')
+        from reefy.bootstrap_identity import resume_adoption
+        resume_adoption(self.config,os.path.dirname(device_cert))
 
         if os.path.exists(device_cert) and os.path.exists(device_key):
             self.mode = 'device'
@@ -206,6 +211,10 @@ class ControlPlane:
         if not os.path.exists(self.ca_cert):
             log('mqtt', f'CA certificate not found: {self.ca_cert}, will retry')
             return False
+
+        if self.mode == 'bootstrap':
+            from reefy.bootstrap_identity import wait_ready
+            wait_ready(self)
 
         # Transport: websockets or tcp
         self.transport = self.config.get('MQTT_TRANSPORT', 'websockets')
@@ -315,39 +324,12 @@ class ControlPlane:
             pass
         return "unknown"
 
+    ADOPTION_KEY_PATH = '/mnt/reefy-data/state/device.key'
+
     def _generate_keypair_and_csr(self):
-        """Generate RSA keypair and CSR on device.
-
-        Private key is saved to persistent storage immediately.
-        CSR is returned as PEM string for inclusion in registration message.
-        """
-        state_dir = '/mnt/reefy-data/state'
-        key_path = os.path.join(state_dir, 'device.key')
-
-        # Reconnecting a bootstrap session must not replace the key for
-        # the certificate already being signed or delivered by the server.
-        if not os.path.exists(key_path):
-            subprocess.run([
-                'openssl', 'genrsa', '-out', key_path, '2048'
-            ], check=True, capture_output=True)
-            os.chmod(key_path, 0o600)
-            log('mqtt', f'Generated device key: {key_path}')
-
-        # Generate CSR with hostname as CN (server will override CN with UUID)
-        csr_path = '/tmp/device.csr'
-        subprocess.run([
-            'openssl', 'req', '-new',
-            '-key', key_path,
-            '-out', csr_path,
-            '-subj', f'/O=Reefy/OU=Devices/CN={self.hostname}'
-        ], check=True, capture_output=True)
-
-        with open(csr_path, 'r') as f:
-            csr_pem = f.read()
-        os.unlink(csr_path)
-
-        print("[mqtt] Generated CSR for registration")
-        return csr_pem
+        """Persist one ML-DSA adoption key and exact CSR across reconnects."""
+        from reefy.bootstrap_identity import adoption_csr
+        return adoption_csr(self.ADOPTION_KEY_PATH,self.hostname,bootstrap_uuid=self.bootstrap_uuid)
 
     def on_connect(self, client, userdata, flags, rc, *args):
         # *args handles paho-mqtt v2 extra 'properties' parameter
@@ -437,7 +419,53 @@ class ControlPlane:
 
     def on_subscribe(self, client, userdata, mid, granted_qos, *args):
         log('mqtt', f'Subscribe confirmed: mid={mid}, granted_qos={granted_qos}')
+        first_ack = not self._subscribe_confirmed.is_set()
         self._subscribe_confirmed.set()
+        if first_ack or not self._identity_migration_started:
+            self._start_identity_maintenance()
+
+    def _start_identity_maintenance(self):
+        if getattr(self, 'mode', None) not in ('device', 'bootstrap'):
+            return
+        self._identity_wakeup.set()
+        if not self._identity_migration_started:
+            self._identity_migration_started = True
+            threading.Thread(target=self._migrate_identity, daemon=True,
+                             name='identity-maintenance').start()
+
+    def _maintain_identity_once(self):
+        if self.mode == 'bootstrap':
+            from reefy.bootstrap_identity import ensure
+            if ensure(self):
+                self.client.disconnect()
+            return False
+        from reefy.identity_migration import active_bundle, migrate as recover_legacy
+        from reefy.identity_mtls import PROFILE, migrate, needs_migration
+        metadata = active_bundle(self.client_cert, self.client_key)[2]
+        if not needs_migration(self.client_cert, self.client_key):
+            return False
+        if metadata and metadata['profile'] == PROFILE:
+            from reefy.identity_recovery import renew
+            changed = renew(self)
+        elif self.client.is_connected() and self._subscribe_confirmed.is_set():
+            legacy_recovery = bool(metadata and metadata['needs_activation'])
+            changed = recover_legacy(self) if legacy_recovery else migrate(self)
+        else:
+            return True
+        if changed:
+            log('mqtt', 'Device identity maintenance activated')
+            subprocess.run(['systemctl', 'try-restart', 'reefy-log-publisher.service',
+                            'reefy-metrics-publisher.service'], capture_output=True, timeout=30)
+            self.client.disconnect()
+            # An ACK recovered after a long offline period can itself be expired.
+            return needs_migration(self.client_cert, self.client_key)
+        return True
+
+    def _migrate_identity(self):
+        from reefy.identity_maintenance import run
+        run(self._maintain_identity_once, self._identity_wakeup,
+            lambda: getattr(self, '_identity_resetting', False),
+            lambda error: log('mqtt', f'Identity maintenance deferred ({type(error).__name__})'))
 
     def _handle_bootstrap_connect(self, client):
         """Bootstrap mode: Generate CSR, register, and wait for provisioning"""
@@ -546,6 +574,9 @@ class ControlPlane:
         }
         from reefy.bootstrap_terminal import registration_csr
         reg_data['terminal_csr'] = registration_csr(self.bootstrap_uuid)
+        from reefy.bootstrap_identity import PROFILE, TERMINAL_PROFILE
+        reg_data['bootstrap_profile'] = PROFILE
+        reg_data['terminal_profile'] = TERMINAL_PROFILE
         self._with_compatibility(reg_data)
         device_pw = self._read_device_password()
         if device_pw:
@@ -686,6 +717,11 @@ class ControlPlane:
                 os.remove(stale_path)
                 if _log_prov:
                     _log_prov(f'Removed stale {stale}')
+
+        # Finish owner-authorized direct PQ adoption before selecting device mode.
+        if 'identity_mtls' in payload:
+            from reefy.bootstrap_identity import adopt
+            adopt(self,payload['identity_mtls'],state_dir_path)
 
         # Save certificate and UUID
         state_dir = '/mnt/reefy-data/state'
@@ -858,7 +894,7 @@ class ControlPlane:
 
         try:
             subprocess.run([
-                'curl', '-f', '-o', '/tmp/bootstrap.tar.gz',
+                'curl', *curl_policy(bundle_url), '-f', '-o', '/tmp/bootstrap.tar.gz',
                 '-H', f'X-Device-UUID: {uuid}',
                 bundle_url
             ], check=True, capture_output=True, text=True)
@@ -1039,18 +1075,26 @@ class ControlPlane:
         Unlike factory reset, this preserves data (LUKS key, apps, volumes).
         Used by server to roll back a failed adoption."""
         print("[mqtt] Reset identity — removing device certs, restarting in bootstrap mode")
+        from reefy.identity_migration import migration_lock
+        self._identity_resetting = True
+        if hasattr(self, '_identity_wakeup'):
+            self._identity_wakeup.set()
         state_dir = '/mnt/reefy-data/state'
         # A new owner must never inherit the previous owner's tailnet identity.
         subprocess.run(['systemctl', 'stop', 'tailscaled.service'], capture_output=True)
         shutil.rmtree(os.path.join(state_dir, 'tailscale'), ignore_errors=True)
         shutil.rmtree('/var/lib/tailscale', ignore_errors=True)
-        for f in ['device-uuid', 'device.crt', 'device.key',
-                  'mqtt.conf', 'desired-state.json', 'desired-state-v2.json',
-                  'docker-compose.json', 'apps-v2-migrated']:
-            path = os.path.join(state_dir, f)
-            if os.path.exists(path):
-                os.remove(path)
-        shutil.rmtree(os.path.join(state_dir, 'projects'), ignore_errors=True)
+        # Serialize against an in-flight rekey before deleting either bundle.
+        # A subsequent adoption must never select this owner's PQ generation.
+        with migration_lock(state_dir):
+            for f in ['device-uuid', 'device.crt', 'device.key',
+                      'mqtt.conf', 'desired-state.json', 'desired-state-v2.json',
+                      'docker-compose.json', 'apps-v2-migrated']:
+                path = os.path.join(state_dir, f)
+                if os.path.exists(path):
+                    os.remove(path)
+            shutil.rmtree(os.path.join(state_dir, 'projects'), ignore_errors=True)
+            shutil.rmtree(os.path.join(state_dir, 'identity'), ignore_errors=True)
         log('mqtt', 'Identity reset — restarting in bootstrap mode')
         self.client.disconnect()
         subprocess.run(['systemctl', 'restart', 'reefy-control.service'])
@@ -1120,7 +1164,7 @@ class ControlPlane:
             log('mqtt', f'Downloading image to {download_path}')
             try:
                 result = subprocess.run(
-                    ['curl', '-fSL',
+                    ['curl', *curl_policy(image_url), '-fSL',
                      '--retry', '5',
                      '--retry-all-errors',
                      '--retry-delay', '5',
@@ -1242,7 +1286,7 @@ class ControlPlane:
             os.makedirs('/mnt/reefy-data/cache', exist_ok=True)
 
             subprocess.run([
-                'curl', '-f', '-o', bundle_path,
+                'curl', *curl_policy(bundle_url), '-f', '-o', bundle_path,
                 '-H', f'X-Device-UUID: {self.device_uuid}',
                 bundle_url
             ], check=True, capture_output=True, text=True)
@@ -1531,7 +1575,7 @@ class ControlPlane:
             # -C - + --retry means each retry resumes from the current
             # local size instead of re-downloading from byte 0.
             result = subprocess.run(
-                ['curl', '-f', '-L', '-C', '-',
+                ['curl', *curl_policy(url), '-f', '-L', '-C', '-',
                  '--retry', '5', '--retry-delay', '5',
                  '--retry-all-errors', '--retry-max-time', '300',
                  '-o', download_path, url],
@@ -2087,9 +2131,10 @@ class ControlPlane:
 
     def run(self):
         """Start MQTT client loop"""
+        self._start_identity_maintenance()
         # Configure TLS/mTLS
         try:
-            self.client.tls_set_context(client_context(self.ca_cert, self.client_cert, self.client_key))
+            configure_client(self.client, self.ca_cert, self.client_cert, self.client_key)
         except Exception as e:
             log('mqtt', f'TLS configuration failed: {e}')
             log('mqtt', f'CA: {self.ca_cert}')
@@ -2133,7 +2178,7 @@ class ControlPlane:
             log('mqtt', f'Connecting to {self.broker}:{self.port} (transport={self.transport})')
             self._last_disconnect_ts = 0
             try:
-                self.client.connect(self.broker, self.port, keepalive=30)
+                connect_client(self.client, self.broker, self.port, keepalive=30)
                 self._run_network_loop(self.client)
             except Exception as e:
                 log('mqtt', f'Connection error: {e}')
@@ -2145,7 +2190,7 @@ class ControlPlane:
                 print("[mqtt] Client setup failed, exiting")
                 sys.exit(1)
             try:
-                self.client.tls_set_context(client_context(self.ca_cert, self.client_cert, self.client_key))
+                configure_client(self.client, self.ca_cert, self.client_cert, self.client_key)
             except Exception as e:
                 log('mqtt', f'TLS reconfiguration failed: {e}')
                 sys.exit(1)

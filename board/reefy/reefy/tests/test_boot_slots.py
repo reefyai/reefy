@@ -6,9 +6,23 @@ from unittest import mock
 
 import _bootstrap
 from reefy import boot_slots as slots
+from reefy import identity_mtls
+from test_identity_mtls import image as identity_image
 
 
 class SlotTests(unittest.TestCase):
+    def test_identical_boot_mount_records_have_one_source(self):
+        for count in (1, 3):
+            with self.subTest(count=count), mock.patch.object(
+                    slots, 'run', return_value='\n'.join(['/dev/synthetic1'] * count)):
+                self.assertEqual(slots.boot_source(), '/dev/synthetic1')
+
+    def test_conflicting_or_missing_boot_mount_records_are_rejected(self):
+        for value in ('', '/dev/synthetic1\n/dev/synthetic2', 'tmpfs'):
+            with self.subTest(value=value), mock.patch.object(slots, 'run', return_value=value):
+                with self.assertRaises(RuntimeError):
+                    slots.boot_source()
+
     def geometry(self, mib=1024, extra=None):
         partitions = {1: {'name': 'reefy-a', 'type': slots.ESP_TYPE,
                           'start': 2048, 'end': 2048 + mib * 2048 - 1}}
@@ -58,3 +72,29 @@ class SlotTests(unittest.TestCase):
                     slots.check_fit(payload, 'synthetic')
             with mock.patch.object(slots, 'run', side_effect=[str(512 * slots.MIB), str(__import__('uuid').UUID(bytes_le=slots.ESP_TYPE))]):
                 slots.check_fit(payload, 'synthetic')
+
+
+    def test_capacity_refusal_remains_specific_after_identity_migration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / 'synthetic-oversized.efi'
+            with payload.open('wb') as stream:
+                stream.truncate(513 * slots.MIB)
+            with mock.patch.object(identity_mtls, 'active_bundle',
+                                   return_value=(None, None, {'profile': identity_mtls.PROFILE})), \
+                    mock.patch.object(slots, 'run', side_effect=[
+                        str(512 * slots.MIB), str(__import__('uuid').UUID(bytes_le=slots.ESP_TYPE))]):
+                with self.assertRaisesRegex(RuntimeError, 'Firmware exceeds destination slot capacity'):
+                    slots.check_fit(payload, 'synthetic')
+
+    def test_fitting_image_still_requires_active_identity_capability(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / 'synthetic-incompatible.efi'
+            original = identity_image(b'unsupported-profile\n')
+            payload.write_bytes(original)
+            with mock.patch.object(identity_mtls, 'active_bundle',
+                                   return_value=(None, None, {'profile': identity_mtls.PROFILE})), \
+                    mock.patch.object(slots, 'run', side_effect=[
+                        str(512 * slots.MIB), str(__import__('uuid').UUID(bytes_le=slots.ESP_TYPE))]):
+                with self.assertRaisesRegex(ValueError, 'cannot preserve the active post-quantum identity'):
+                    slots.check_fit(payload, 'synthetic')
+            self.assertEqual(payload.read_bytes(), original)

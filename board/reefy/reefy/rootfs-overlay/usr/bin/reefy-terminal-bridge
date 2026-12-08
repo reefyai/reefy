@@ -40,7 +40,7 @@ for reefy_lib in (
 
 from reefy.containers import resolve_app_container as resolve_container
 
-from reefy.mqtt_tls import client_context
+from reefy.mqtt_tls import configure_client, connect_client
 
 try:
     import paho.mqtt.client as mqtt
@@ -366,7 +366,11 @@ def connection_identity():
         raise ValueError('Terminal identity is not ready')
     ca = config.get('MQTT_CA_CERT', '/mnt/reefy/mqtt/ca.crt')
     stamps = []
-    for path in (certificate, key, ca):
+    from reefy.identity_migration import active_bundle
+    from reefy.bootstrap_identity import selected
+    chosen = selected(certificate,key) if bootstrap else None
+    selected_cert, selected_key, _ = chosen or active_bundle(certificate, key)
+    for path in (str(selected_cert), str(selected_key), ca):
         info = os.stat(path)
         stamps.append((path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
     return {'config': config, 'uuid': device_uuid, 'certificate': certificate,
@@ -381,7 +385,7 @@ def configured_client(identity):
     client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
                          client_id=mqtt_client_id(identity['uuid']),
                          transport=config.get('MQTT_TRANSPORT', 'websockets'))
-    client.tls_set_context(client_context(identity['ca'], identity['certificate'], identity['key']))
+    configure_client(client, identity['ca'], identity['certificate'], identity['key'])
     if config.get('MQTT_TRANSPORT', 'websockets') == 'websockets':
         client.ws_set_options(path=config.get('MQTT_WS_PATH', '/mqtt'))
     if identity['bootstrap']:
@@ -535,7 +539,7 @@ def main():
     client.on_disconnect = on_disconnect
     client.on_subscribe = on_subscribe
 
-    client.connect(broker, port, keepalive=30)
+    connect_client(client, broker, port, keepalive=30)
     client.loop_start()
 
     # Watchdog: if subscriptions not confirmed within 30s of connect,
@@ -584,8 +588,8 @@ def main():
                         client.on_subscribe = on_subscribe
                         # loop_start owns reconnects, including transient outage
                         # during adoption. Never restart the terminal process.
-                        client.connect_async(config.get('MQTT_BROKER', 'mqtt.reefy.ai'),
-                                             int(config.get('MQTT_PORT', '443')), 30)
+                        connect_client(client, config.get('MQTT_BROKER', 'mqtt.reefy.ai'),
+                                       int(config.get('MQTT_PORT', '443')), keepalive=30, asynchronous=True)
                         client.loop_start()
                         print('[terminal-bridge] MQTT credentials reloaded')
                 except (OSError, ValueError, ssl.SSLError):

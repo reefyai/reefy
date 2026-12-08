@@ -25,7 +25,63 @@ def _make_dp():
     result_dir = os.path.join(tempfile.mkdtemp(), 'apply-results')
     with mock.patch.object(
             dataplane.DataPlane, 'APPLY_RESULTS_DIR', result_dir):
-        return dataplane.DataPlane(Storage())
+        result = dataplane.DataPlane(Storage())
+    # Unit tests must not access the host Docker daemon.
+    result._registry_pull_failure_status = mock.Mock(return_value=None)
+    return result
+
+
+class DockerPullCompatibilityTests(unittest.TestCase):
+    def test_missing_reference_fallback_is_scoped(self):
+        ref = 'registry.example.invalid/app:missing'
+        text = f'failed to resolve reference "{ref}": {ref}: not found'
+        self.assertEqual(dataplane.DataPlane._classify_compose_failure(text), 'image_missing')
+        for text in (
+                f'failed to resolve reference "{ref}": lookup registry.example.invalid: no such host',
+                f'failed to resolve reference "{ref}": request returned 503 service unavailable',
+                f'failed to resolve reference "{ref}": another: not found',
+                'docker credential helper not found', 'local file not found'):
+            with self.subTest(text=text):
+                self.assertEqual(dataplane.DataPlane._classify_compose_failure(text), 'transient')
+
+    def test_structured_missing_status_stops_pull_without_text_dependency(self):
+        dp = _make_dp()
+        dp._registry_pull_failure_status.return_value = 404
+        dp._wait_for_app_supersession = mock.Mock(return_value=False)
+        with mock.patch.object(dp, '_run_compose_command_streaming', return_value=(False, 'future arbitrary wording')) as pull:
+            ok, output, reason = dp._pull_project_images('/synthetic/compose.json', 'synthetic-project', ['app'], dataplane.time.monotonic()+30)
+        self.assertFalse(ok)
+        pull.assert_called_once()
+        dp._registry_pull_failure_status.assert_called_once()
+        self.assertEqual(reason, 'image not found or access denied')
+
+
+    def test_inconclusive_metadata_keeps_retrying_transient_pull(self):
+        dp = _make_dp()
+        dp._wait_for_app_supersession = mock.Mock(return_value=False)
+        dp._wait_for_wifi_uplink = mock.Mock(return_value=False)
+        with mock.patch.object(dp, '_run_compose_command_streaming',
+                               side_effect=[(False, '503 service unavailable'), (True, 'pulled')]) as pull:
+            ok, _, reason = dp._pull_project_images(
+                '/synthetic/compose.json', 'synthetic-project', ['app'],
+                dataplane.time.monotonic()+30)
+        self.assertTrue(ok)
+        self.assertEqual(reason, '')
+        self.assertEqual(pull.call_count, 2)
+        dp._wait_for_app_supersession.assert_called_once_with(10)
+
+    def test_disk_failure_does_not_probe_or_reclassify(self):
+        dp = _make_dp()
+        dp._registry_pull_failure_status.return_value = 404
+        with mock.patch.object(dp, '_run_compose_command_streaming',
+                               return_value=(False, 'no space left on device')) as pull:
+            ok, _, reason = dp._pull_project_images(
+                '/synthetic/compose.json', 'synthetic-project', ['app'],
+                dataplane.time.monotonic()+30)
+        self.assertFalse(ok)
+        self.assertEqual(reason, 'out of disk space')
+        pull.assert_called_once()
+        dp._registry_pull_failure_status.assert_not_called()
 
 
 class ImportIsolationTests(unittest.TestCase):

@@ -36,9 +36,30 @@ cp "${SCRIPTS}/verity-init.sh" "${SCRIPTS}/verity-recover.sh" \
 # Place init script
 cp "${BR2_EXTERNAL_REEFY_PATH}/board/reefy/reefy/scripts/init" "${INITRAMFS_DIR}"
 
+# One authored compatibility declaration; legacy guards are generated for older
+# firmware, which must still be able to validate an upgrade to this image.
+PYTHONDONTWRITEBYTECODE=1 python3 - "${TARGET_DIR}" "${INITRAMFS_DIR}" <<'CAPABILITY_PY'
+from pathlib import Path
+import shutil
+import sys
+root, destination = map(Path, sys.argv[1:])
+sys.path.insert(0, str(root/'usr/lib/reefy'))
+from reefy.compatibility import load_manifest, boot_policy_files
+source = root/'usr/share/reefy/compatibility.json'
+manifest = load_manifest(source)
+copy = destination/'usr/share/reefy/compatibility.json'
+copy.parent.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(source, copy)
+for relative, data in boot_policy_files(manifest).items():
+    (destination/relative).write_bytes(data)
+CAPABILITY_PY
+
 # cpio initramfs
 pushd "${INITRAMFS_DIR}"
 find . -print0 | LC_ALL=C sort -z | cpio --null -ov --reproducible --format=newc > "${INITRAMFS}"
 popd
+
+python3 "${SCRIPTS}/initramfs_inventory.py" "${INITRAMFS_DIR}" "${INITRAMFS}" \
+    "${BINARIES_DIR}/initramfs-files.json"
 
 echo Output: "${INITRAMFS}"

@@ -279,7 +279,37 @@ excluded from speedup claims. Preparation and scoped synthetic DNS maintenance
 are outside the matched clocks. The copied runner was restored to its private
 reservation with cache/workspace preserved; the publisher remains repository
 scoped. No merge, default-worker-count change, backend deploy or fleet reconcile
-was performed. Full commands, source pins and evidence locations are recorded
-in Reefy Service's `docs/E2E-SPEEDUP.md` and draft PR 202; firmware draft PR 86
-contains the paired qualification notes. Later documentation-only commits do
+was performed. Full commands, source pins and evidence locations are retained with the
+private qualification artifacts; firmware draft PR 86 contains the paired
+qualification notes. Later documentation-only commits do
 not replace the measured functional source above.
+
+## Linux 6.18.67 with Buildroot 2026.11
+
+These builds use firmware source
+`9922754c18fbca10b10c8dcfe2a844fd66cb3f4c`, Buildroot 2026.11 and its native
+OpenSSL 3.5.10 package. Job durations below come from immutable Actions metadata.
+
+| Workflow | Purpose | Main build job |
+| --- | --- | ---: |
+| [47841425110](https://github.com/reefyai/reefy/actions/runs/47841425110) | Candidate base, `2026.12.07-16` | 44m58s |
+| [47843540600](https://github.com/reefyai/reefy/actions/runs/47843540600) | Independent ordinary update fixture, `2026.12.07-17` | 38m38s |
+| [47883526488](https://github.com/reefyai/reefy/actions/runs/47883526488) | Fresh golden-path A | 20m03s |
+| [47884595936](https://github.com/reefyai/reefy/actions/runs/47884595936) | Fresh Tailscale rollback fixture | 20m59s |
+| [47887571912](https://github.com/reefyai/reefy/actions/runs/47887571912) | Fresh golden-path B, after A | 12m22s |
+| [47888863714](https://github.com/reefyai/reefy/actions/runs/47888863714) | Fresh artifact rollback fixture | 12m22s |
+
+The candidate's nested compilation/image step took 34m20s; the ordinary fixture's
+took 26m28s. Exact AMD module preparation added 2m31s and 1m50s respectively.
+Debug archive verification/compression took 2m00s and 1m55s, with kernel archive
+uploads of 43s and 45s and userspace uploads of 17s and 19s. These nested and
+overlapping intervals must not be summed as end-to-end wall time.
+
+Both preparation workflows passed all eight release/provider jobs. Their main
+job durations exclude subsequent provider publication and queues. The stock and
+ordinary fixture builds overlap on independent builders; the four fresh builds
+preserve their required rollback and A-before-B ordering. These observations
+include changed kernel and package inputs and differing cache states. They do
+not isolate a Buildroot or cryptography performance effect and do not establish
+a clean-build or full-qualification budget. Software, hardware and interrupted
+attempt timings are retained separately from compilation.

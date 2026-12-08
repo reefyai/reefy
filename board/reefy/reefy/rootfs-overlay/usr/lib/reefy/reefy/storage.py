@@ -30,6 +30,7 @@ from io import BytesIO
 
 from reefy import shared
 from reefy.shared import _part_dev, log
+from reefy.https_tls import download_file
 
 
 class ExistingVolumeUnavailableError(RuntimeError):
@@ -2631,16 +2632,9 @@ class Storage:
                 os.makedirs(os.path.dirname(file_path), exist_ok=True)
                 try:
                     log('mqtt', f'Downloading app file -> {file_path}')
-                    subprocess.run(
-                        ['curl', '-fSL', '-o', file_path, f['url']],
-                        capture_output=True, timeout=600, check=True
-                    )
+                    download_file(f['url'], file_path, timeout=600)
                     log('mqtt', f'Downloaded: {file_path}')
-                except subprocess.CalledProcessError as e:
-                    log('mqtt',
-                        f'Download failed for {file_path} '
-                        f'(curl exit {e.returncode})')
-                except subprocess.TimeoutExpired:
+                except TimeoutError:
                     log('mqtt', f'Download timed out for {file_path}')
                 except Exception as e:
                     log('mqtt',

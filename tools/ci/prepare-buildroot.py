@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 
-REVISION = 'bbbdab36565d4941b6b0449a0eedb5aac8a10c2e'
+REVISION = 'fdd5941e9753447802dc5fdcd67da3fc31f86659'
 
 
 def prepare(repo):

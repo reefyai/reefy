@@ -13,8 +13,7 @@ but do not count as final regression coverage.
    baseline/fixed results in PR validation notes or test documentation.
    Retain machine-readable results and relevant logs as normal test artifacts.
 
-The main firmware journeys run in
-[reefy-service/tests/e2e](https://github.com/reefyai/reefy-service/tree/main/tests/e2e).
+The main firmware journeys run in the complete device integration suite.
 Extend that suite for device lifecycle regressions. Backend-independent
 firmware regressions may have dedicated committed runners in that test tree.
 Document their narrower scope; do not substitute them for a required complete

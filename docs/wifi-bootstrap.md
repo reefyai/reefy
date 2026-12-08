@@ -63,7 +63,7 @@ applies normal WiFi configuration, and removes the temporary credential
 file only after connection succeeds. Adoption failure before this point
 keeps temporary credentials available for retry until reboot.
 
-Automated simulated-radio coverage lives in reefy-service tests/e2e. Real
+Automated simulated-radio coverage lives in the device E2E suite. Real
 adapter behavior and Android/iOS portal discovery are tested manually by
 the operator for now.
 

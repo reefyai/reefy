@@ -190,6 +190,11 @@ def reboot_current():
 
 
 def supervise(command, deadline=DEADLINE):
+    if (RUN / 'storage-recovery-failed').exists():
+        # Discovery's 900-second refusal already released guarded diagnostics.
+        # Dependent-unit starts must not launch another recovery in this boot.
+        log('Storage recovery already refused this boot; diagnostics only, storage untouched')
+        return 1
     if MARKER.exists() or PARTIAL.exists():
         fail_guard()
         log('Persistent timeout guard present; diagnostics only, storage untouched')

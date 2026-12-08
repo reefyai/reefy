@@ -1,6 +1,6 @@
 {
-  "kernel_ref": "v6.18.66",
-  "firmware_version": "20260810",
+  "kernel_ref": "v6.18.67",
+  "firmware_version": "20261019",
   "kernel_sources": {
     "drivers/net/wireless/intel/iwlegacy/3945.c": "f80c0e844ae4e1fe73b878a94e96b78fd613186ee27d80a14714f632b9df692f",
     "drivers/net/wireless/intel/iwlegacy/4965.c": "9d25f4877c43a0c2116d07b79d1e162ac36dc73b4ac6ac86b80e47c8a26c916f",
@@ -48,19 +48,19 @@
     "intel/iwlwifi/iwlwifi-8265-36.ucode": "1336afcd028ed094d1fe33893c84c273bb5711be52970040344a75a12f276d56",
     "intel/iwlwifi/iwlwifi-9000-pu-b0-jf-b0-46.ucode": "9a0c5d938646942f9798e6212579c25771e4bb44301cd409b82abe361ca2c3e0",
     "intel/iwlwifi/iwlwifi-9260-th-b0-jf-b0-46.ucode": "05f4c12514fddfd56fea660b3d2eb6b6e6f4a87a324d5d40464050312ddca911",
-    "intel/iwlwifi/iwlwifi-Qu-b0-hr-b0-77.ucode": "5c4f5aede4e12d00048afcfefafddf19295f3045968939985ca1a05fe472286e",
-    "intel/iwlwifi/iwlwifi-Qu-b0-jf-b0-77.ucode": "599910caf5f5c8660bb8decc6f601dd18ce4b1d81cd23a4e2d6c9f82e358d9b3",
-    "intel/iwlwifi/iwlwifi-Qu-c0-hr-b0-77.ucode": "5b3fba7570cff075b26131c606ac2848f4a7251abbcaf48df6cffbe43236e628",
-    "intel/iwlwifi/iwlwifi-Qu-c0-jf-b0-77.ucode": "bf9e8e899c4074ef7a3861d14be8086648f1c00a2bb197bc0ffd9d73d20d6f62",
-    "intel/iwlwifi/iwlwifi-QuZ-a0-hr-b0-77.ucode": "ab6a01087fd0923462ac86028923f3c8ec2bc97af9004ab0da06eb7b024de30f",
-    "intel/iwlwifi/iwlwifi-QuZ-a0-jf-b0-77.ucode": "8213aed16505b2a5945b9b04ce517bd24c51222cc205a16454f66530f24075b8",
-    "intel/iwlwifi/iwlwifi-cc-a0-77.ucode": "2e224e583d4225e9cd27e0f17bdacacf97e030943415d8b58ccceb5da1c5ed72",
+    "intel/iwlwifi/iwlwifi-Qu-b0-hr-b0-77.ucode": "df005896aafdf5eb9c427033781890a58c7ab97a8dc1e1ea6b8df4eefc033a9d",
+    "intel/iwlwifi/iwlwifi-Qu-b0-jf-b0-77.ucode": "b66c0551a5c6c3db23d32d05914ee5450ed1af98e4c4723d04906db443cc9c5e",
+    "intel/iwlwifi/iwlwifi-Qu-c0-hr-b0-77.ucode": "a250e179666288396e19ff15c307edfe8f089341c8713a22b457b7304fc1a6fe",
+    "intel/iwlwifi/iwlwifi-Qu-c0-jf-b0-77.ucode": "d54ea577cc799b2e53b55fc320f6d9b6742d6582af7359fed21c89495d315077",
+    "intel/iwlwifi/iwlwifi-QuZ-a0-hr-b0-77.ucode": "39d79587dd035bc84172b6bcf6de81217560088b0ceb06304d5121ba56db8d83",
+    "intel/iwlwifi/iwlwifi-QuZ-a0-jf-b0-77.ucode": "5a9aef304c60d92b26878bf0c7e0c138776b71e5ce772de2f0fb7455d5340478",
+    "intel/iwlwifi/iwlwifi-cc-a0-77.ucode": "1866a58a1daee56b120362122d5f7548b443b53d33f2558a7e4407d58fd27dab",
     "intel/iwlwifi/iwlwifi-gl-c0-fm-c0-101.ucode": "6769d9ce002bb404fbd0c39e28f3c68af4ec1583343ac66a98ca957710c3473b",
     "intel/iwlwifi/iwlwifi-gl-c0-fm-c0.pnvm": "f481e3b0403ca43a0a444b01c04fa4d1582868afcb026b1e697905f0039ccfa3",
-    "intel/iwlwifi/iwlwifi-so-a0-gf-a0-89.ucode": "7b53254bb28115f91b6eaa33b1f9a3526e32966105eaac587e259dd17790f384",
-    "intel/iwlwifi/iwlwifi-so-a0-gf-a0.pnvm": "2aee7592ddbd6c88f1aa51be4ada188fce44765405e52d7f3056b46e62cf3f91",
+    "intel/iwlwifi/iwlwifi-so-a0-gf-a0-89.ucode": "fae8230ebd1426dfb7d5b5594fdd89e346af5144080659d010b8d2a2fd2f7d4a",
+    "intel/iwlwifi/iwlwifi-so-a0-gf-a0.pnvm": "78abe08cf33bc209b96a887c7e3db8855a1d9650edacf849c4fa0d4596bcfac5",
     "intel/iwlwifi/iwlwifi-so-a0-jf-b0-77.ucode": "9dccba0a8ba98483cb8385398d013b693b5b37cbff9402763ba215cc4921386c",
-    "intel/iwlwifi/iwlwifi-ty-a0-gf-a0-89.ucode": "9c63b42020d69598af746b7e265427f459ab773f1e31969d861e3e7b5fa30de4",
-    "intel/iwlwifi/iwlwifi-ty-a0-gf-a0.pnvm": "1059f93a225e5c644d7c9c49302277b102f532b34672ef046c458befc1675fbb"
+    "intel/iwlwifi/iwlwifi-ty-a0-gf-a0-89.ucode": "792478ef7752595525379a5068e2d47e310a2c344636b7df866c54746ced1dc0",
+    "intel/iwlwifi/iwlwifi-ty-a0-gf-a0.pnvm": "9697e327f8171454b3c19b1ec9449753d5b934d4e91722f469616818a6d477b0"
   }
 }

@@ -1,0 +1,4 @@
+# Docker's data-root does not relocate the containerd image store.
+version = 3
+root = "/mnt/reefy-data/containerd"
+state = "/run/containerd"

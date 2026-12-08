@@ -1,6 +1,17 @@
 #!/bin/bash
 set -euxo pipefail
 
+# Overlay copies do not delete files from earlier cached targets. Retire only
+# the old capability file after validating its canonical replacement.
+PYTHONDONTWRITEBYTECODE=1 python3 - "${TARGET_DIR}" <<'CAPABILITY_FINALIZE_PY'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root/'usr/lib/reefy'))
+from reefy.compatibility import finalize_image_manifest
+finalize_image_manifest(root)
+CAPABILITY_FINALIZE_PY
+
 # Adoption uses a scoped kernel partition refresh. Fail the image build if a
 # warm package cache omitted that required runtime command.
 test -x "${TARGET_DIR}/usr/sbin/partx" ||
@@ -111,6 +122,13 @@ SSHD_CONFIG="${TARGET_DIR}/etc/ssh/sshd_config"
 if [ -f "${SSHD_CONFIG}" ]; then
   sed -i '/^[[:space:]]*Include[[:space:]]\+\/etc\/ssh\/sshd_config\.d\/\*\.conf/d' "${SSHD_CONFIG}"
   sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' "${SSHD_CONFIG}"
+fi
+
+# Apply the same hybrid exchange policy to native outbound SSH/Borg sessions.
+SSH_CONFIG="${TARGET_DIR}/etc/ssh/ssh_config"
+if [ -f "${SSH_CONFIG}" ]; then
+  sed -i '/^[[:space:]]*Include[[:space:]]\+\/etc\/ssh\/ssh_config\.d\/\*\.conf/d' "${SSH_CONFIG}"
+  sed -i '1i Include /etc/ssh/ssh_config.d/*.conf' "${SSH_CONFIG}"
 fi
 
 # Remove network-online.target from Docker's unit file.

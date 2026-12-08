@@ -1,0 +1,106 @@
+From: Reefy maintainers
+Subject: [PATCH] ssl: expose private provider-backed TLS policy setters
+
+Use OpenSSL's maintained group, signature and TLS 1.3 ciphersuite setters.
+This permits strict hybrid policy without global OpenSSL configuration or
+private SSLContext layout access. Unsupported policies fail closed.
+
+Upstream-Status: Inappropriate [firmware-private API]
+
+--- a/Modules/_ssl.c
++++ b/Modules/_ssl.c
+@@ -3040,7 +3040,28 @@
+     {NULL},            /* sentinel */
+ };
+ 
++
++/* Report the provider-backed group selected by the actual TLS handshake. */
++static PyObject *
++reefy_socket_negotiated_group(PyObject *object, PyObject *Py_UNUSED(ignored))
++{
++    PySSLSocket *self = (PySSLSocket *)object;
++    PyObject *result;
++    Py_BEGIN_CRITICAL_SECTION(object);
++    if (self->ssl == NULL) {
++        result = Py_NewRef(Py_None);
++    }
++    else {
++        int group = SSL_get_negotiated_group(self->ssl);
++        const char *name = SSL_group_to_name(self->ssl, group);
++        result = name == NULL ? Py_NewRef(Py_None) : PyUnicode_FromString(name);
++    }
++    Py_END_CRITICAL_SECTION();
++    return result;
++}
++
+ static PyMethodDef PySSLMethods[] = {
++    {"_get_negotiated_group", reefy_socket_negotiated_group, METH_NOARGS, "Return the negotiated TLS group."},
+     _SSL__SSLSOCKET_DO_HANDSHAKE_METHODDEF
+     _SSL__SSLSOCKET_WRITE_METHODDEF
+     _SSL__SSLSOCKET_READ_METHODDEF
+@@ -5357,7 +5378,65 @@
+     {NULL},            /* sentinel */
+ };
+ 
++
++/* Reefy: configure provider-backed TLS policy through OpenSSL's public API.
++ * Keep this private extension local to the firmware; do not inspect SSLContext
++ * object layouts from a separate extension or reimplement TLS cryptography.
++ */
++static PyObject *
++reefy_context_policy(PyObject *object, PyObject *value, int option)
++{
++    PySSLContext *self = (PySSLContext *)object;
++    Py_ssize_t length;
++    const char *names = PyUnicode_AsUTF8AndSize(value, &length);
++    if (names == NULL) {
++        return NULL;
++    }
++    if (length == 0 || (Py_ssize_t)strlen(names) != length) {
++        PyErr_SetString(PyExc_ValueError, "TLS policy must be a nonempty string without NUL");
++        return NULL;
++    }
++    int result;
++    Py_BEGIN_CRITICAL_SECTION(object);
++    if (option == 0) {
++        result = SSL_CTX_set1_groups_list(self->ctx, names);
++    }
++    else if (option == 1) {
++        result = SSL_CTX_set_ciphersuites(self->ctx, names);
++    }
++    else {
++        result = SSL_CTX_set1_sigalgs_list(self->ctx, names);
++    }
++    Py_END_CRITICAL_SECTION();
++    if (result != 1) {
++        _setSSLError(get_state_ctx(self), NULL, 0, __FILE__, __LINE__);
++        return NULL;
++    }
++    Py_RETURN_NONE;
++}
++
++static PyObject *
++reefy_context_groups(PyObject *self, PyObject *value)
++{
++    return reefy_context_policy(self, value, 0);
++}
++
++static PyObject *
++reefy_context_ciphersuites(PyObject *self, PyObject *value)
++{
++    return reefy_context_policy(self, value, 1);
++}
++
++static PyObject *
++reefy_context_signatures(PyObject *self, PyObject *value)
++{
++    return reefy_context_policy(self, value, 2);
++}
++
+ static struct PyMethodDef context_methods[] = {
++    {"_set_groups", reefy_context_groups, METH_O, "Set permitted TLS key exchange groups."},
++    {"_set_ciphersuites", reefy_context_ciphersuites, METH_O, "Set permitted TLS 1.3 ciphersuites."},
++    {"_set_signature_algorithms", reefy_context_signatures, METH_O, "Set permitted TLS signature algorithms."},
+     _SSL__SSLCONTEXT__WRAP_SOCKET_METHODDEF
+     _SSL__SSLCONTEXT__WRAP_BIO_METHODDEF
+     _SSL__SSLCONTEXT_SET_CIPHERS_METHODDEF

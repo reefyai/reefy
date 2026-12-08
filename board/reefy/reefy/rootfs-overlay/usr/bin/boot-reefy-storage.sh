@@ -115,6 +115,32 @@ get_active_slot() {
     fi
 }
 
+# Verify all records, including any overmounts inherited from an earlier start.
+# Device numbers accept /dev aliases without accepting a different filesystem.
+verify_reefy_usb_mount() {
+    EXPECTED_DEVICE=$(lsblk --nodeps --noheadings --raw -o MAJ:MIN "${REEFY_DEV}") || return 1
+    [ -n "${EXPECTED_DEVICE}" ] || return 1
+    MOUNT_RECORDS=$(findmnt -rn -o MAJ:MIN,FSTYPE,OPTIONS \
+        --mountpoint "${REEFY_MNT}") || return 1
+    [ -n "${MOUNT_RECORDS}" ] || return 1
+    while read -r MOUNT_DEVICE MOUNT_TYPE MOUNT_OPTIONS MOUNT_EXTRA; do
+        if [ "${MOUNT_DEVICE}" != "${EXPECTED_DEVICE}" ] || \
+           [ "${MOUNT_TYPE}" != "vfat" ] || [ -n "${MOUNT_EXTRA}" ]; then
+            echo "[reefy] Refusing unexpected boot filesystem at ${REEFY_MNT}" >&2
+            return 1
+        fi
+        case ",${MOUNT_OPTIONS}," in
+            *,rw,*) echo "[reefy] Refusing writable boot filesystem at ${REEFY_MNT}" >&2
+                    return 1 ;;
+            *,ro,*) ;;
+            *) echo "[reefy] Refusing writable boot filesystem at ${REEFY_MNT}" >&2
+               return 1 ;;
+        esac
+    done <<EOF
+${MOUNT_RECORDS}
+EOF
+}
+
 # Mount the active ESP (the slot we booted from)
 mount_reefy_usb() {
     get_active_slot
@@ -128,10 +154,17 @@ mount_reefy_usb() {
 
     if [ -n "${REEFY_DEV}" ]; then
         mkdir -p "${REEFY_MNT}" || true
-        mount -o ro "${REEFY_DEV}" "${REEFY_MNT}" || true
-        echo "[reefy] Mounted ${REEFY_DEV} (${ACTIVE_LABEL:-first-boot}) at ${REEFY_MNT}"
+        if ! mountpoint -q "${REEFY_MNT}"; then
+            mount -o ro "${REEFY_DEV}" "${REEFY_MNT}" || return 1
+        fi
+        verify_reefy_usb_mount || return 1
+        echo "[reefy] Verified ${REEFY_DEV} (${ACTIVE_LABEL:-first-boot}) at ${REEFY_MNT}"
     else
         echo "[reefy] No device with label reefy-a or reefy-b found."
+        if mountpoint -q "${REEFY_MNT}"; then
+            echo "[reefy] Refusing boot mount without an identified device" >&2
+            return 1
+        fi
     fi
 }
 

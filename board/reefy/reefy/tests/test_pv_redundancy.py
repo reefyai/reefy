@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -56,7 +57,9 @@ class RecoveryTests(unittest.TestCase):
         self.mode = 'repair'
         self.repair_count = 0
         self.discovered = [PV]
-        self.sleep = patch.object(recovery.time, 'sleep').start()
+        # Isolate this module's clock. Patching time.sleep globally also
+        # captures unrelated background workers in the full test process.
+        self.sleep = patch.object(recovery, 'time', autospec=True).start().sleep
         patch.object(recovery, 'run', side_effect=self.native).start()
 
     def write(self, offset, data):
@@ -139,6 +142,10 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(result['attempts'][0]['verified'])
         self.assertTrue(result['attempts'][1]['verified'])
         self.sleep.assert_called_once_with(1)
+
+    def test_unrelated_clock_does_not_consume_recovery_backoff(self):
+        time.sleep(0)
+        self.sleep.assert_not_called()
 
     def test_three_false_successes_leave_degraded_result(self):
         self.damage(1)

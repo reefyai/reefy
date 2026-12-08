@@ -6,6 +6,7 @@ with a minimal paho stub so they also run in the paho-less test image."""
 import ast
 import importlib.util
 import json
+import tempfile
 from pathlib import Path
 import sys
 import types
@@ -46,6 +47,43 @@ def _load_control_module():
     with mock.patch.dict(sys.modules, modules):
         module_spec.loader.exec_module(module)
     return module
+
+
+class IdentityResetTests(unittest.TestCase):
+    def test_identity_reset_removes_pq_keys_but_preserves_apps_and_storage(self):
+        control = _load_control_module()
+        from reefy import identity_migration
+        migration_lock = identity_migration.migration_lock
+        plane = object.__new__(control.ControlPlane)
+        plane.client = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            identity = state / 'identity/synthetic-generation'
+            identity.mkdir(parents=True)
+            (identity / 'pq.key').write_text('synthetic-private-key')
+            (state / 'identity/active').write_text('synthetic-generation')
+            for filename in ('device-uuid', 'device.crt', 'device.key'):
+                (state / filename).write_text('synthetic-old-identity')
+            for filename in ('app-data', 'storage-key'):
+                (state / filename).write_text('synthetic-preserved')
+            join = control.os.path.join
+            rmtree = control.shutil.rmtree
+            def local_join(base, *parts):
+                return join(str(state) if base == '/mnt/reefy-data/state' else base, *parts)
+            def local_remove(path, **kwargs):
+                if str(path).startswith(str(state) + '/'):
+                    return rmtree(path, **kwargs)
+                self.assertEqual(path, '/var/lib/tailscale')
+            with mock.patch.object(control.os.path, 'join', side_effect=local_join), \
+                    mock.patch.object(control.shutil, 'rmtree', side_effect=local_remove), \
+                    mock.patch.object(identity_migration, 'migration_lock', side_effect=lambda path: migration_lock(state)), \
+                    mock.patch.object(control.subprocess, 'run'):
+                plane._reset_identity()
+            self.assertFalse((state / 'identity').exists())
+            for filename in ('device-uuid', 'device.crt', 'device.key'):
+                self.assertFalse((state / filename).exists())
+            for filename in ('app-data', 'storage-key'):
+                self.assertEqual((state / filename).read_text(), 'synthetic-preserved')
 
 
 class StorageRecoveryFailureTests(unittest.TestCase):
@@ -142,6 +180,41 @@ class CompatibilityManifestTests(unittest.TestCase):
         self.assertTrue(
             set(manifest['protocols']['commands'])
             <= set(self.control.ControlPlane.COMMAND_HANDLERS))
+
+    def test_crypto_profiles_extend_the_existing_manifest_without_new_commands(self):
+        manifest = {'manifest_version': 1, 'protocols': {
+            'crypto': {'profiles': ['mldsa65-mtls-v1', 'future-profile-v2'], 'future': True},
+            'future_family': {'kept': True}}}
+        self.assertIs(compatibility.validate_manifest(manifest), manifest)
+        self.assertEqual(compatibility.crypto_profiles(manifest), ['mldsa65-mtls-v1', 'future-profile-v2'])
+        self.assertEqual(compatibility.boot_policy_files(manifest),
+                         {'etc/reefy-mtls-policy': b'mldsa65-mtls-v1\n'})
+        self.assertEqual(compatibility.crypto_profiles({'manifest_version': 1, 'protocols': {}}), [])
+        self.assertEqual(compatibility.boot_policy_files({'manifest_version': 1, 'protocols': {}}), {})
+        for crypto in (None, [], {}, {'profiles': None}, {'profiles': 'mldsa65-mtls-v1'},
+                       {'profiles': [True]}, {'profiles': [{}]}, {'profiles': ['mldsa65-mtls-v1']*2},
+                       {'profiles': ['Invalid-v1']}, {'profiles': ['profile-v0']},
+                       {'profiles': ['a'*127+'-v1']},
+                       {'profiles': ['profile-'+str(i)+'-v1' for i in range(33)]}):
+            with self.subTest(crypto=crypto), self.assertRaises(ValueError):
+                compatibility.validate_manifest({'manifest_version': 1, 'protocols': {'crypto': crypto}})
+
+    def test_warm_target_retires_only_the_owned_legacy_capability_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); directory = root/'usr/share/reefy'; directory.mkdir(parents=True)
+            manifest = directory/'compatibility.json'
+            value = b'{"manifest_version":1,"protocols":{"crypto":{"profiles":["mldsa65-mtls-v1"]}}}'
+            manifest.write_bytes(value)
+            legacy = directory/'crypto-profiles.json'; legacy.write_bytes(b'old declaration')
+            unrelated = directory/'unrelated'; unrelated.write_bytes(b'preserved')
+            compatibility.finalize_image_manifest(root)
+            self.assertFalse(legacy.exists())
+            self.assertEqual(manifest.read_bytes(), value)
+            self.assertEqual(unrelated.read_bytes(), b'preserved')
+            legacy.write_bytes(b'old declaration')
+            manifest.write_text('{"manifest_version":1,"protocols":{"crypto":null}}')
+            with self.assertRaises(ValueError): compatibility.finalize_image_manifest(root)
+            self.assertEqual(legacy.read_bytes(), b'old declaration')
 
     def test_invalid_image_manifest_is_reported_not_downgraded_to_absent(self):
         with mock.patch.object(
@@ -805,35 +878,24 @@ class ProvisionFailureReplayTests(unittest.TestCase):
 
 class BootstrapKeyReuseTests(unittest.TestCase):
     def test_reconnect_and_control_restart_preserve_key_and_csr(self):
-        import builtins
-        import os
-        import subprocess
         import tempfile
         control = _load_control_module()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            mapping = {'/mnt/reefy-data/state/device.key':str(root/'key'),
-                       '/tmp/device.csr':str(root/'csr')}
-            def redirected(path):
-                return mapping.get(str(path),path)
-            run,opened,chmod,unlink,exists = subprocess.run,builtins.open,os.chmod,os.unlink,os.path.exists
-            def run_crypto(argv,**kwargs):
-                return run([redirected(a) for a in argv],**kwargs)
-            with mock.patch.object(control.subprocess,'run',side_effect=run_crypto), \
-                    mock.patch('builtins.open',side_effect=lambda path,*a,**k:opened(redirected(path),*a,**k)), \
-                    mock.patch.object(control.os,'chmod',side_effect=lambda path,mode:chmod(redirected(path),mode)), \
-                    mock.patch.object(control.os,'unlink',side_effect=lambda path:unlink(redirected(path))), \
-                    mock.patch.object(control.os.path,'exists',side_effect=lambda path:exists(redirected(path))):
+            with mock.patch.object(control.ControlPlane,'ADOPTION_KEY_PATH',str(root/'device.key')):
                 plane = object.__new__(control.ControlPlane)
                 plane.hostname = 'synthetic-bootstrap'
+                plane.bootstrap_uuid = '11111111-1111-4111-8111-111111111111'
                 first = plane._generate_keypair_and_csr()
-                key = (root/'key').read_bytes()
+                key = (root/'device.key').read_bytes()
                 second = plane._generate_keypair_and_csr()
-                self.assertEqual(__import__('hashlib').sha256((root/'key').read_bytes()).hexdigest(),__import__('hashlib').sha256(key).hexdigest())
+                self.assertEqual((root/'device.key').read_bytes(),key)
                 self.assertEqual(first,second)
                 restarted = object.__new__(control.ControlPlane)
                 restarted.hostname = plane.hostname
+                restarted.bootstrap_uuid = plane.bootstrap_uuid
                 self.assertEqual(restarted._generate_keypair_and_csr(),first)
+                self.assertEqual((root/'device.key').stat().st_mode & 0o777,0o600)
 
     def test_bootstrap_commands_subscribe_with_acknowledged_delivery(self):
         control = _load_control_module()

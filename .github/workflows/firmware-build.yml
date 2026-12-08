@@ -88,7 +88,7 @@ jobs:
       BR2_DL_DIR: /buildroot-cache/dl
       BR2_CCACHE_DIR: /buildroot-cache/ccache
       # Do not reuse an older release's host tools, target files or stamps.
-      BR_OUTPUT: /buildroot-cache/output-buildroot-2026.08.2-bbbdab36
+      BR_OUTPUT: /buildroot-cache/output-buildroot-2026.11-fdd5941e
       # Keep the image sequence continuous when switching output directories.
       REEFY_VERSION_COUNTER_FILES: /buildroot-cache/output/build/.reefy-last-version:/buildroot-cache/.reefy-last-version:/buildroot-cache/shared-version/.reefy-last-version
       REEFY_E2E_BUILD_IDENTITY_SALT: ${{ inputs.e2e_build_identity_salt || '' }}
@@ -137,7 +137,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/ci/preserve-version.py --output "$BR_OUTPUT"
 
-      - name: Apply upstream Buildroot security backports
+      - name: Verify pinned upstream Buildroot source
         run: python3 tools/ci/prepare-buildroot.py
 
       - name: Configure
@@ -210,17 +210,12 @@ jobs:
       - name: Refresh changed firmware and thin tools packages
         run: python3 tools/ci/package-cache.py "$BR_OUTPUT"
 
+      - name: Refresh changed native Python TLS policy
+        run: python3 tools/ci/python-tls-policy.py "$BR_OUTPUT"
+
 
       - name: Refresh Ansible build metadata
-        working-directory: buildroot
-        run: |
-          for stamp in "$BR_OUTPUT"/build/python-ansible-core-*/.stamp_patched; do
-            [ -f "$stamp" ] || continue
-            if ! grep -Fq 'wheel >= 0.45.1' "$(dirname "$stamp")/pyproject.toml"; then
-              make O="$BR_OUTPUT" python-ansible-core-dirclean
-              break
-            fi
-          done
+        run: python3 tools/ci/ansible-build-cache.py "$BR_OUTPUT"
 
       - name: Heal stale kernel module cache
         working-directory: buildroot
@@ -286,20 +281,12 @@ jobs:
             make O="$BR_OUTPUT" nvidia-container-toolkit-dirclean
           fi
 
-      - name: Refresh open-vm-tools compiler mode
-        working-directory: buildroot
-        run: |
-          for stamp in "$BR_OUTPUT"/build/openvmtools-*/.stamp_configured; do
-            [ -f "$stamp" ] || continue
-            if ! grep -q -- '-std=gnu17' "$(dirname "$stamp")/Makefile"; then
-              make O="$BR_OUTPUT" openvmtools-dirclean
-              break
-            fi
-          done
-
       - name: Build (post_image.sh loops flavors)
         working-directory: buildroot
         run: bash "$GITHUB_WORKSPACE/tools/ci/logged-build.sh" "$GITHUB_WORKSPACE/tools/ci/build-firmware.sh"
+
+      - name: Verify installed native Python TLS policy
+        run: python3 tools/ci/python-tls-policy.py "$BR_OUTPUT" --verify
 
       - name: Verify compiled systemd feature configuration
         run: python3 tools/ci/systemd-config.py "$BR_OUTPUT" --verify
@@ -597,7 +584,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: reefy-verity-build-measurements
-          path: ${{ env.BR_OUTPUT }}/images/verity-build-metrics.json
+          path: |
+            ${{ env.BR_OUTPUT }}/images/verity-build-metrics.json
+            ${{ env.BR_OUTPUT }}/images/initramfs-dependencies.json
+            ${{ env.BR_OUTPUT }}/images/initramfs-files.json
           if-no-files-found: warn
 
       - name: Preserve build logs even on failure
