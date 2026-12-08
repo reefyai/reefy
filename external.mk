@@ -1,3 +1,6 @@
+# Keep NVIDIA kernel modules, GSP and userspace on the same vendor release.
+REEFY_NVIDIA_DRIVER_VERSION = 595.112.13
+
 include $(sort $(wildcard $(BR2_EXTERNAL_REEFY_PATH)/package/*/*.mk))
 include $(sort $(wildcard $(BR2_EXTERNAL_REEFY_PATH)/board/reefy/reefy/package-overrides/*.mk))
 # Capture exact installed ELF files before Buildroot's target-finalize strip.

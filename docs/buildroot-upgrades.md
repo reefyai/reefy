@@ -199,3 +199,9 @@ store is configured separately from Docker's `data-root`, at
 require a writable supported data filesystem before starting. First adoption
 starts them after persistent storage mounts. Existing Docker image-store
 selection and data are retained across upgrades.
+
+
+The R595 security refresh advances the same components to 595.112.13 for
+CVE-2026-65152. The pinned NVIDIA provider publisher uses the same verified
+installer to package GSP firmware and userspace with the Buildroot modules.
+The provider and firmware are qualified together on the protected GPU gate.

@@ -84,7 +84,7 @@ class ProviderWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         expected = {
             'reefyai/reefy-nvidia':
-                '354c700a5be1328471969978e0e72d4865e001dd',
+                '7f754807c88bf2a77dc61512b515e12ff59bf86f',
             'reefyai/reefy-intel':
                 'a57f61f9d8e5270745f46ab99fa90a192f25351f',
             'reefyai/reefy-amd':
