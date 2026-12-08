@@ -323,6 +323,64 @@ class AppsV2Tests(unittest.TestCase):
         self.assertEqual(apply_app.call_count, 2)
         self.assertEqual(warnings[0]['code'], 'system_project_failed')
 
+    def test_system_project_recovers_after_restart_policy_restore_failure(self):
+        state = self._state()
+        state['apps'] = []
+        system = state['system_project']
+        compose = system['compose']
+        compose['services']['proxy']['restart'] = 'unless-stopped'
+        context = self.dp._failure_marker_context(
+            system['project_name'], compose)
+
+        with mock.patch.object(
+                self.dp, '_v2_migration_pending', return_value=False), \
+                mock.patch.object(self.dp, '_remove_absent_v2_projects'), \
+                mock.patch.object(self.dp, '_pull_project_images',
+                                  return_value=(True, '', '')), \
+                mock.patch.object(self.dp, '_run_compose_command',
+                                  return_value=(True, '')) as up, \
+                mock.patch.object(dataplane.app_restart, 'restore_policies',
+                                  side_effect=[
+                                      RuntimeError('synthetic failure'),
+                                      RuntimeError('synthetic failure'),
+                                      None,
+                                  ]) as restore:
+            first = self.dp._apply_v2_projects(state)
+            self.assertEqual(first[0]['code'], 'system_project_failed')
+            self.assertEqual(
+                self.dp._read_failed_sig_record(context['path'])['reason'],
+                'restart policy restore failed')
+            self.assertEqual(self.dp._apply_v2_projects(state), first)
+            self.assertTrue(Path(context['path']).exists())
+
+            self.assertEqual(self.dp._apply_v2_projects(state), [])
+
+        self.assertEqual(restore.call_args_list, [
+            mock.call(system['project_name'], compose, []),
+        ] * 3)
+        self.assertEqual(up.call_count, 3)
+        self.assertTrue(all('--force-recreate' not in call.args[2]
+                            for call in up.call_args_list))
+        self.assertFalse(Path(context['path']).exists())
+
+    def test_system_project_skips_other_cached_failures(self):
+        system = self._state()['system_project']
+        project, compose = system['project_name'], system['compose']
+        context = self.dp._failure_marker_context(project, compose)
+        for phase, reason in (('pull', 'image not found or access denied'),
+                              ('start', 'out of disk space')):
+            with self.subTest(phase=phase):
+                self.dp._write_failed_sig_path(
+                    context['path'], context['signature'], reason,
+                    phase=phase, services=context['services'])
+                before = Path(context['path']).read_bytes()
+                with mock.patch.object(self.dp, '_pull_project_images') as pull, \
+                        mock.patch.object(self.dp, '_start_project_services') as start:
+                    self.assertFalse(self.dp._apply_project_compose(project, compose))
+                pull.assert_not_called()
+                start.assert_not_called()
+                self.assertEqual(Path(context['path']).read_bytes(), before)
+
     def test_migration_removes_legacy_system_before_starting_v2(self):
         self._seed_legacy_state()
         commands = []

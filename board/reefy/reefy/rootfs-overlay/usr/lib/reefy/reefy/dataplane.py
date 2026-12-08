@@ -45,6 +45,7 @@ _CDI_REQUEST = re.compile(
     r'^[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9_.-]*=[^=]+$')
 PROVIDER_DEVICE_SETTLE_TIMEOUT = 5.0
 PROVIDER_DEVICE_SETTLE_INTERVAL = 0.1
+_RESTART_POLICY_RESTORE_FAILED = 'restart policy restore failed'
 
 
 def _drop_absent_devices(compose, exists=os.path.exists):
@@ -2493,7 +2494,15 @@ class DataPlane:
                 services if services is not None else None,
                 failure_suffix=failure_suffix)
             failed_record = self._matching_failed_record(context)
-            if failed_record:
+            # Compose already succeeded before this failure. Let the next
+            # system reconciliation retry policy restoration through the
+            # normal apply path and clear the marker only after success.
+            retry_policy_restore = (
+                instance_uuid is None
+                and failed_record.get('phase') == 'start'
+                and failed_record.get('reason') == _RESTART_POLICY_RESTORE_FAILED
+            )
+            if failed_record and not retry_policy_restore:
                 if instance_uuid:
                     self._publish_health_status(
                         instance_uuid, 'failed',
@@ -2642,7 +2651,7 @@ class DataPlane:
                     app_restart.restore_policies(
                         project_name, self._read_json(compose_path), services)
                 except RuntimeError as error:
-                    return False, str(error), 'restart policy restore failed'
+                    return False, str(error), _RESTART_POLICY_RESTORE_FAILED
                 return True, output, ''
             last_output = output
             classification = self._classify_compose_failure(output)
