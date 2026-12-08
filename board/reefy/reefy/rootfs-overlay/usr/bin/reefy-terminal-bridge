@@ -40,6 +40,8 @@ for reefy_lib in (
 
 from reefy.containers import resolve_app_container as resolve_container
 
+from reefy.mqtt_tls import client_context
+
 try:
     import paho.mqtt.client as mqtt
 except ImportError:
@@ -379,9 +381,7 @@ def configured_client(identity):
     client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
                          client_id=mqtt_client_id(identity['uuid']),
                          transport=config.get('MQTT_TRANSPORT', 'websockets'))
-    client.tls_set(ca_certs=identity['ca'], certfile=identity['certificate'],
-                   keyfile=identity['key'], cert_reqs=ssl.CERT_REQUIRED,
-                   tls_version=ssl.PROTOCOL_TLSv1_2)
+    client.tls_set_context(client_context(identity['ca'], identity['certificate'], identity['key']))
     if config.get('MQTT_TRANSPORT', 'websockets') == 'websockets':
         client.ws_set_options(path=config.get('MQTT_WS_PATH', '/mqtt'))
     if identity['bootstrap']:

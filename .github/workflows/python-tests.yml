@@ -15,6 +15,9 @@ on:
       - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-reconciler'
       - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-mount-volumes'
       - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-terminal-bridge'
+      - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-mqtt-pub'
+      - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-log-publisher'
+      - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-metrics-publisher'
       - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-backup'
       - 'board/reefy/reefy/rootfs-overlay/usr/bin/boot-reefy-init.sh'
       - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-wifi-early'
@@ -36,6 +39,9 @@ on:
       - 'board/reefy/reefy/scripts/calculate_build_id.sh'
       - 'board/reefy/reefy/rootfs-overlay/usr/lib/reefy/**'
       - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-terminal-bridge'
+      - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-mqtt-pub'
+      - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-log-publisher'
+      - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-metrics-publisher'
       - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-backup'
       - 'board/reefy/reefy/rootfs-overlay/usr/bin/boot-reefy-init.sh'
       - 'board/reefy/reefy/rootfs-overlay/usr/bin/reefy-wifi-early'
@@ -91,3 +97,8 @@ jobs:
         run: |
           pip install paho-mqtt==2.1.0
           python -m unittest discover -s board/reefy/reefy/tests -p test_mqtt_network_loop.py -v
+
+      - name: Real MQTT TLS 1.3 mutual-authentication handshakes
+        run: |
+          pip install cryptography==51.0.0
+          python board/reefy/reefy/tests/test_mqtt_tls.py -v
