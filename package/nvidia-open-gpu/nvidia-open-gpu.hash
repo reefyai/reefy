@@ -1,5 +1,5 @@
 # Matching NVIDIA production tag (verified upstream commit)
-sha256  11576ab27914d674e5e7917251b1d7bd838590149c800115075826ae70c5665d  595.104.02.tar.gz
+sha256  fa1adc3bd2ffec9d543de4d32123e59bd4a57b3d9363cefa0f382dbc33e5d8e6  595.112.13.tar.gz
 
 # License file
 sha256  d8e96d29bc323000e7ba56102d77c88226a7a3d0d94e2081cb4b071ae9de4a06  COPYING
