@@ -1022,6 +1022,147 @@ class AppsV2PullRecoveryTests(unittest.TestCase):
         Path(self.dp.DESIRED_STATE_V2_PATH).write_text(json.dumps(state))
         return state
 
+    def test_reconcile_reports_current_app_running_without_restarting_it(self):
+        compose = self._compose_with_init()
+        app = self._write_v2_state(compose)['apps'][0]
+        app['desired_generation'] = 7
+        project = app['project_name']
+        runtime = self.dp._runtime_app_compose(compose)
+        path = self.dp._write_project_compose(project, runtime)
+        init_marker = Path(path).parent / '.init-setup.sig'
+        init_content = self.dp._init_service_signature(
+            'setup', compose['services']['setup'])
+        init_marker.write_text(init_content)
+        context = self.dp._required_app_failure_context(project, compose, 'app')
+
+        services = sorted(runtime['services'])
+        hashes = {name: str(i) * 64 for i, name in enumerate(services, 1)}
+        ids = ['a' * 64, 'b' * 64]
+        image_ids = ['sha256:' + 'c' * 64, 'sha256:' + 'd' * 64]
+        containers = [
+            {
+                'Config': {'Image': runtime['services'][name]['image'], 'Labels': {
+                    'com.docker.compose.project': project,
+                    'com.docker.compose.service': name,
+                    'com.docker.compose.oneoff': 'False',
+                    'com.docker.compose.config-hash': hashes[name],
+                }},
+                'Image': image_id,
+                'State': {'Status': 'running', 'Health': {'Status': 'healthy'}},
+                'HostConfig': {'RestartPolicy': {'Name': 'no', 'MaximumRetryCount': 0}},
+            }
+            for name, image_id in zip(services, image_ids)
+        ]
+        commands = {
+            ('docker', 'ps', '-aq', '--no-trunc', '--filter',
+             f'label=com.docker.compose.project={project}'): '\n'.join(ids),
+            ('docker', 'inspect', *ids): json.dumps(containers),
+            ('docker', 'image', 'inspect', '--format', '{{.Id}}',
+             *(runtime['services'][name]['image'] for name in services)):
+                '\n'.join(image_ids),
+        }
+
+        def run(command, **_kwargs):
+            return dataplane.subprocess.CompletedProcess(
+                command, 0, stdout=commands[tuple(command)], stderr='')
+
+        for cached_failure in (True, False):
+            with self.subTest(cached_failure=cached_failure):
+                Path(context['path']).unlink(missing_ok=True)
+                if cached_failure:
+                    self.dp._write_failed_sig_path(
+                        context['path'], context['signature'], 'docker compose up failed',
+                        phase='start', services=context['services'])
+                hash_output = '\n'.join(f'{name} {value}' for name, value in hashes.items())
+                with mock.patch.object(
+                        self.dp, '_run_compose_command', return_value=(True, hash_output)) as cli, \
+                        mock.patch.object(dataplane.subprocess, 'run', side_effect=run) as docker, \
+                        mock.patch.object(
+                            self.dp, '_pull_project_images',
+                            return_value=(False, '', 'synthetic pull failure')) as pull, \
+                        mock.patch.object(self.dp, '_publish_instance_event') as event:
+                    result = self.dp._reconcile_v2_app(
+                        app, migration=False, restore_failed=False)
+
+                self.assertEqual(result, (True, ('', [])))
+                cli.assert_called_once_with(path, project, ['config', '--hash', '*'], timeout=10)
+                self.assertEqual(docker.call_count, 3)
+                pull.assert_not_called()
+                event.assert_called_once_with('synthetic-app', 'health', 'running', extra={
+                    'image': 'synthetic/app:1', 'desired_status': 'running',
+                    'observed_generation': 7,
+                })
+                self.assertFalse(Path(context['path']).exists())
+                self.assertEqual(init_marker.read_text(), init_content)
+                self.assertEqual(json.loads(Path(path).read_text()), runtime)
+
+    def test_reconcile_keeps_failure_for_unverified_running_app(self):
+        app = self._write_v2_state()['apps'][0]
+        project, compose = app['project_name'], app['compose']
+        context = self.dp._required_app_failure_context(project, compose, 'app')
+        signature = 'a' * 64
+        image_id = 'sha256:' + 'b' * 64
+        for fault in ('unhealthy', 'wrong image', 'wrong hash', 'no container', 'docker error'):
+            with self.subTest(fault=fault):
+                self.dp._write_project_compose(project, compose)
+                self.dp._write_failed_sig_path(
+                    context['path'], context['signature'], 'docker compose up failed',
+                    phase='start', services=context['services'])
+                cid = 'c' * 64
+                container = {
+                    'Config': {'Labels': {
+                        'com.docker.compose.project': project,
+                        'com.docker.compose.service': 'app',
+                        'com.docker.compose.oneoff': 'False',
+                        'com.docker.compose.config-hash': (
+                            'd' * 64 if fault == 'wrong hash' else signature),
+                    }},
+                    'Image': 'sha256:' + 'e' * 64 if fault == 'wrong image' else image_id,
+                    'State': {
+                        'Status': 'running',
+                        'Health': {'Status': 'unhealthy' if fault == 'unhealthy' else 'healthy'},
+                    },
+                    'HostConfig': {'RestartPolicy': {'Name': 'no', 'MaximumRetryCount': 0}},
+                }
+                inventory = mock.Mock(side_effect=[
+                    '' if fault == 'no container' else cid,
+                    json.dumps([container]),
+                    image_id,
+                ]) if fault != 'docker error' else mock.Mock(
+                    side_effect=dataplane.subprocess.TimeoutExpired('docker', 10))
+                with mock.patch.object(
+                        self.dp, '_run_compose_command', return_value=(True, f'app {signature}')), \
+                        mock.patch.object(dataplane.subprocess, 'check_output', inventory), \
+                        mock.patch.object(self.dp, '_publish_health_status') as health:
+                    result = self.dp._reconcile_v2_app(
+                        app, migration=False, restore_failed=False)
+                self.assertEqual(result, (False, 'app_project_failed'))
+                health.assert_called_once_with(
+                    'synthetic-app', 'failed', message='docker compose up failed')
+                self.assertTrue(Path(context['path']).exists())
+
+    def test_reconcile_does_not_reuse_app_with_pending_init(self):
+        compose = self._compose_with_init()
+        app = self._write_v2_state(compose)['apps'][0]
+        project = app['project_name']
+        self.dp._write_project_compose(project, self.dp._runtime_app_compose(compose))
+        with mock.patch.object(
+                self.dp, '_pull_project_images', return_value=(True, '', '')), \
+                mock.patch.object(
+                    self.dp, '_run_app_init_services',
+                    return_value=(True, {}, None)) as init, \
+                mock.patch.object(
+                    self.dp, '_start_project_services',
+                    return_value=(True, '', '')), \
+                mock.patch.object(self.dp, '_run_compose_command') as inspect, \
+                mock.patch.object(self.dp, '_publish_health_status'):
+            result = self.dp._reconcile_v2_app(app, migration=False, restore_failed=False)
+        self.assertEqual(result, (True, ('', [])))
+        inspect.assert_not_called()
+        init.assert_called_once_with(
+            project, compose, 'synthetic-app',
+            skipped_optional=set(), required_init_services={'setup'})
+
     def test_app_pipeline_pulls_before_init_and_start_with_explicit_flags(self):
         compose = self._compose_with_init()
         calls = []

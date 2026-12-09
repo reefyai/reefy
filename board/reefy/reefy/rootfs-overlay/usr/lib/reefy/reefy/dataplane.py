@@ -1571,12 +1571,15 @@ class DataPlane:
         # Read again: devices can appear while another app uses the result.
         return _missing_requested_devices(compose)
 
-    def _prepare_v2_app(self, app, restore_failed, force_retry=None):
+    def _prepare_v2_app(self, app, restore_failed, force_retry=None,
+                        reuse_running=False):
         with self._app_reconcile_context(app):
             return self._prepare_v2_app_inner(
-                app, restore_failed, force_retry=force_retry)
+                app, restore_failed, force_retry=force_retry,
+                reuse_running=reuse_running)
 
-    def _prepare_v2_app_inner(self, app, restore_failed, force_retry=None):
+    def _prepare_v2_app_inner(self, app, restore_failed, force_retry=None,
+                              reuse_running=False):
         instance_uuid = app.get('instance_uuid') or ''
         project_name = app.get('project_name') or ''
         if not instance_uuid or not project_name:
@@ -1634,7 +1637,8 @@ class DataPlane:
             primary_service=app.get('primary_service') or 'app',
             force_retry=bool(force_retry),
             force_retry_signature=(
-                force_retry.get('signature') if force_retry else None))
+                force_retry.get('signature') if force_retry else None),
+            reuse_running=reuse_running)
         if not prepared.get('ok'):
             return False, prepared.get('code') or 'app_project_failed', None
         return True, '', prepared
@@ -1651,9 +1655,11 @@ class DataPlane:
         project_name = app.get('project_name') or ''
         if prepared is None:
             ok, code, prepared = self._prepare_v2_app(
-                app, restore_failed)
+                app, restore_failed, reuse_running=not migration)
             if not ok:
                 return False, code
+            if prepared.get('already_running'):
+                return True, ('', [])
 
         with self._project_lock(project_name):
             if prepared.get('stopped'):
@@ -2145,9 +2151,74 @@ class DataPlane:
             shared.redact_log_message(line)[:cls.COMPOSE_OUTPUT_LINE_CHARS]
             for line in tail)
 
+    def _app_runtime_matches(self, project_name, runtime):
+        """Prove that the saved runtime is already present and running."""
+        path = self._project_compose_path(project_name)
+        if self._read_json(path) != runtime:
+            return False
+        services = runtime['services']
+        # Only reuse projects whose expected container count and image source
+        # can be checked here. Compose still handles other project shapes.
+        if any(not service.get('image') or service.get('build')
+               or service.get('profiles') or service.get('scale', 1) != 1
+               or (service.get('deploy') or {}).get('replicas', 1) != 1
+               for service in services.values()):
+            return False
+
+        ok, output = self._run_compose_command(
+            path, project_name, ['config', '--hash', '*'], timeout=10)
+        hashes = dict(re.findall(
+            r'^([\w.-]+) ([a-f0-9]{64})$', output, re.MULTILINE))
+        if not ok or hashes.keys() != services.keys():
+            return False
+
+        images = sorted({service['image'] for service in services.values()})
+        try:
+            ids = subprocess.check_output(
+                ['docker', 'ps', '-aq', '--no-trunc', '--filter',
+                 'label=com.docker.compose.project=' + project_name],
+                stderr=subprocess.DEVNULL, text=True, timeout=10).split()
+            if len(ids) != len(services) or any(
+                    not re.fullmatch(r'[a-f0-9]{64}', cid) for cid in ids):
+                return False
+            rows = json.loads(subprocess.check_output(
+                ['docker', 'inspect', *ids],
+                stderr=subprocess.DEVNULL, text=True, timeout=10))
+            image_ids = subprocess.check_output(
+                ['docker', 'image', 'inspect', '--format', '{{.Id}}', *images],
+                stderr=subprocess.DEVNULL, text=True, timeout=10).split()
+            if len(rows) != len(services) or len(image_ids) != len(images):
+                return False
+            expected_ids = dict(zip(images, image_ids))
+            seen = set()
+            for row in rows:
+                labels = row['Config']['Labels']
+                name = labels['com.docker.compose.service']
+                if name in seen or name not in services:
+                    return False
+                seen.add(name)
+                service = services[name]
+                state = row['State']
+                restart = row['HostConfig']['RestartPolicy']
+                policy, _, retries = (service.get('restart') or 'no').partition(':')
+                if (labels.get('com.docker.compose.project') != project_name
+                        or labels.get('com.docker.compose.oneoff', '').lower() != 'false'
+                        or labels.get('com.docker.compose.config-hash') != hashes[name]
+                        or row['Image'] != expected_ids[service['image']]
+                        or state['Status'] != 'running'
+                        or state.get('Health', {}).get('Status', 'healthy') != 'healthy'
+                        or (restart['Name'] or 'no') != policy
+                        or restart['MaximumRetryCount'] != int(retries or '0')):
+                    return False
+        except (OSError, subprocess.SubprocessError,
+                AttributeError, KeyError, TypeError, ValueError):
+            # A failed or incomplete inspection cannot confirm readiness.
+            return False
+        return True
+
     def _prepare_app_project_compose(
             self, project_name, compose, instance_uuid, primary_service,
-            force_retry=False, force_retry_signature=None):
+            force_retry=False, force_retry_signature=None, reuse_running=False):
         """Write and explicitly pull every app image before any startup."""
         with self._project_lock(project_name):
             plan = self._app_project_plan(
@@ -2158,11 +2229,27 @@ class DataPlane:
                     message='primary service is not required')
                 return {'ok': False, 'code': 'app_project_failed'}
 
-            compose_path = self._write_project_compose(project_name, compose)
             required_context = self._required_app_failure_context(
                 project_name, compose, primary_service, plan=plan)
             failed_record = self._current_required_app_failure(
                 project_name, compose, primary_service)
+            # Re-report an already-applied generation without running init,
+            # pulling images or asking Compose to recreate its containers.
+            if (reuse_running and not force_retry
+                    and not plan['required_init_services']
+                    and not any(item['kind'] == 'init' for item in plan['optional'])
+                    and (not failed_record or failed_record.get('phase') == 'start')
+                    and self._app_runtime_matches(project_name, plan['runtime'])):
+                if self._is_current_app_superseded():
+                    return {'ok': False, 'code': 'app_project_superseded'}
+                if failed_record:
+                    self._clear_failed_sig_path(required_context['path'])
+                self._publish_health_status(
+                    instance_uuid, 'running',
+                    image=plan['runtime']['services'][primary_service]['image'])
+                return {'ok': True, 'already_running': True}
+
+            compose_path = self._write_project_compose(project_name, compose)
             if (force_retry and failed_record
                     and (force_retry_signature is None
                          or failed_record.get('signature')
