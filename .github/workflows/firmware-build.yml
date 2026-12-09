@@ -607,7 +607,7 @@ jobs:
 
   publish-nvidia-provider:
     needs: build
-    uses: reefyai/reefy-nvidia/.github/workflows/publish.yml@354c700a5be1328471969978e0e72d4865e001dd
+    uses: reefyai/reefy-nvidia/.github/workflows/publish.yml@7f754807c88bf2a77dc61512b515e12ff59bf86f
     with:
       input_artifact: reefy-nvidia-inputs
     secrets: inherit
