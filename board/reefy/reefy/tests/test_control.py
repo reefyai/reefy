@@ -49,7 +49,47 @@ def _load_control_module():
     return module
 
 
-class IdentityResetTests(unittest.TestCase):
+class IdentityHandoffTests(unittest.TestCase):
+    restart = mock.call([
+        'systemctl', '--no-block', 'restart', 'reefy-control.service',
+        'reefy-log-publisher.service', 'reefy-metrics-publisher.service',
+    ], check=True)
+
+    def test_provision_restarts_publishers_after_saving_adopted_identity(self):
+        control = _load_control_module()
+        plane = object.__new__(control.ControlPlane)
+        plane.client = mock.Mock()
+        plane._storage = mock.Mock()
+        plane.topic_prefix = 'reefy/synthetic-owner'
+        plane.bootstrap_uuid = 'synthetic-bootstrap'
+        plane.hostname = 'synthetic-host'
+        opened = mock.mock_open()
+        sequence = mock.Mock()
+        sequence.attach_mock(opened, 'open')
+        sequence.attach_mock(plane.client.disconnect, 'disconnect')
+        sequence.attach_mock(mock.Mock(), 'run')
+        with mock.patch.object(control, 'open', opened, create=True), \
+                mock.patch.object(control.os.path, 'exists', return_value=False), \
+                mock.patch.object(control.os.path, 'isdir', return_value=False), \
+                mock.patch.object(control.os, 'chmod'), \
+                mock.patch.object(control.time, 'sleep'), \
+                mock.patch.object(control.subprocess, 'run', sequence.run):
+            self.assertEqual(
+                plane._do_provision({}, 'synthetic-device', 'synthetic-cert', mock.Mock()),
+                'Provisioned')
+        sequence.assert_has_calls([
+            mock.call.open('/mnt/reefy-data/state/device-uuid', 'w'),
+            mock.call.open().write('synthetic-device'),
+            mock.call.open('/mnt/reefy-data/state/device.crt', 'w'),
+            mock.call.open().write('synthetic-cert'),
+            mock.call.disconnect(),
+            mock.call.run(*self.restart.args, **self.restart.kwargs),
+        ], any_order=True)
+        self.assertLess(sequence.mock_calls.index(mock.call.open().write('synthetic-cert')),
+                        sequence.mock_calls.index(mock.call.disconnect()))
+        self.assertEqual(sequence.mock_calls[-1],
+                         mock.call.run(*self.restart.args, **self.restart.kwargs))
+
     def test_identity_reset_removes_pq_keys_but_preserves_apps_and_storage(self):
         control = _load_control_module()
         from reefy import identity_migration
@@ -77,8 +117,10 @@ class IdentityResetTests(unittest.TestCase):
             with mock.patch.object(control.os.path, 'join', side_effect=local_join), \
                     mock.patch.object(control.shutil, 'rmtree', side_effect=local_remove), \
                     mock.patch.object(identity_migration, 'migration_lock', side_effect=lambda path: migration_lock(state)), \
-                    mock.patch.object(control.subprocess, 'run'):
+                    mock.patch.object(control.subprocess, 'run') as run:
                 plane._reset_identity()
+            self.assertEqual(run.call_args, self.restart)
+            plane.client.disconnect.assert_called_once_with()
             self.assertFalse((state / 'identity').exists())
             for filename in ('device-uuid', 'device.crt', 'device.key'):
                 self.assertFalse((state / filename).exists())

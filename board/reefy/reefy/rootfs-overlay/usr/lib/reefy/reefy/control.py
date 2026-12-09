@@ -769,12 +769,17 @@ class ControlPlane:
         time.sleep(0.5)
 
         self.client.disconnect()
-        subprocess.run(['systemctl', 'restart', 'reefy-control.service'])
+        self._restart_mqtt_identity_services()
         return "Provisioned"
 
-
-
-
+    @staticmethod
+    def _restart_mqtt_identity_services():
+        # Each publisher loads the UUID and credentials once at startup.
+        # Queue all restarts together before systemd stops this process.
+        subprocess.run([
+            'systemctl', '--no-block', 'restart', 'reefy-control.service',
+            'reefy-log-publisher.service', 'reefy-metrics-publisher.service',
+        ], check=True)
 
     def _handle_wifi_scan(self, payload=None, cmd_id=None):
         """Run WiFi scan and return results via command response RPC."""
@@ -913,7 +918,7 @@ class ControlPlane:
 
             if result.returncode == 0:
                 print("[mqtt] Bootstrap complete, restarting with device cert")
-                subprocess.run(['systemctl', 'restart', 'reefy-control.service'])
+                self._restart_mqtt_identity_services()
             else:
                 log('mqtt', f'Bootstrap failed: {result.returncode}')
         except subprocess.CalledProcessError as e:
@@ -1097,7 +1102,7 @@ class ControlPlane:
             shutil.rmtree(os.path.join(state_dir, 'identity'), ignore_errors=True)
         log('mqtt', 'Identity reset — restarting in bootstrap mode')
         self.client.disconnect()
-        subprocess.run(['systemctl', 'restart', 'reefy-control.service'])
+        self._restart_mqtt_identity_services()
         return "Identity reset"
 
 
