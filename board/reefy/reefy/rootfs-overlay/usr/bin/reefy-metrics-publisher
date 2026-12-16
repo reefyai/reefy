@@ -49,6 +49,7 @@ for reefy_lib in ('/usr/lib/reefy', os.path.abspath(os.path.join(
     if reefy_lib not in sys.path:
         sys.path.insert(0, reefy_lib)
 
+from reefy import xe_metrics
 from reefy.mqtt_tls import configure_client, connect_client
 
 try:
@@ -131,7 +132,6 @@ def log_throttled(key: str, msg: str, every_s: float = 300.0):
 # State for delta calculations between cycles.
 _prev_cpu: list[int] | None = None
 _prev_net: dict[str, tuple[int, int]] = {}
-_prev_xe_gt_idle: dict[str, tuple[int, float]] = {}
 _prev_xe_energy: dict[str, tuple[float, float]] = {}
 _amd_gpu_identity_cache: dict[int, dict[str, str]] = {}
 _prev_power_energy: dict[str, tuple[float, float]] = {}
@@ -651,55 +651,6 @@ def _intel_gpu_name(card_path: str) -> str:
     return 'Intel GPU'
 
 
-def _collect_xe_gt_util(card_path: str, labels: dict[str, str]) -> list[dict]:
-    global _prev_xe_gt_idle
-    samples = []
-    device_path = os.path.join(card_path, 'device')
-    now = time.time()
-    util_values = []
-    try:
-        tiles = sorted(p for p in os.listdir(device_path)
-                       if p.startswith('tile')
-                       and os.path.isdir(os.path.join(device_path, p)))
-    except OSError:
-        return samples
-
-    for tile in tiles:
-        tile_path = os.path.join(device_path, tile)
-        try:
-            gts = sorted(p for p in os.listdir(tile_path)
-                         if p.startswith('gt')
-                         and os.path.isdir(os.path.join(tile_path, p)))
-        except OSError:
-            continue
-        for gt in gts:
-            idle_path = os.path.join(tile_path, gt, 'gtidle', 'idle_residency_ms')
-            idle = _read_int(idle_path)
-            if idle is None:
-                continue
-            key = f'{card_path}:{tile}:{gt}'
-            prev = _prev_xe_gt_idle.get(key)
-            if prev:
-                prev_idle, prev_ts = prev
-                dt_ms = max(0.0, (now - prev_ts) * 1000.0)
-                didle = max(0, idle - prev_idle)
-                if dt_ms > 0:
-                    util = max(0.0, min(100.0, 100.0 * (1.0 - didle / dt_ms)))
-                    util_values.append(util)
-                    gt_labels = dict(labels)
-                    gt_labels['gt'] = f'{tile}/{gt}'
-                    samples.append({'name': 'reefy_gpu_engine_util_pct',
-                                    'labels': gt_labels,
-                                    'value': util})
-            _prev_xe_gt_idle[key] = (idle, now)
-
-    if util_values:
-        samples.append({'name': 'reefy_gpu_util_pct',
-                        'labels': labels,
-                        'value': max(util_values)})
-    return samples
-
-
 def _collect_xe_freqs(card_path: str, labels: dict[str, str]) -> list[dict]:
     samples = []
     device_path = os.path.join(card_path, 'device')
@@ -1005,6 +956,7 @@ def _collect_intel_xe_gpu(start_idx: int = 0) -> list[dict]:
     except OSError:
         return []
 
+    xe_cards = []
     xe_idx = start_idx
     for card in cards:
         card_path = os.path.join(drm_dir, card)
@@ -1018,7 +970,7 @@ def _collect_intel_xe_gpu(start_idx: int = 0) -> list[dict]:
             'uuid': pci,
             'driver': 'xe',
         }
-        samples.extend(_collect_xe_gt_util(card_path, labels))
+        xe_cards.append((card, labels))
         samples.extend(_collect_xe_freqs(card_path, labels))
         samples.extend(_collect_xe_debug_mem(card_path, labels))
         hwmon_samples = _collect_xe_hwmon(card_path, labels)
@@ -1030,6 +982,7 @@ def _collect_intel_xe_gpu(start_idx: int = 0) -> list[dict]:
                    for s in hwmon_samples):
             samples.extend(_collect_xe_rapl_power(labels))
         xe_idx += 1
+    samples.extend(xe_metrics.collect(xe_cards, log_throttled))
     return samples
 
 

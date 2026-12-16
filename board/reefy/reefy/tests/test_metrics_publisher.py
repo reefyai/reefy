@@ -1,13 +1,17 @@
 """Unit tests for the standalone reefy-metrics-publisher script."""
 
+import ctypes
 import importlib.machinery
 import importlib.util
 import json
 import os
+import struct
 import sys
+import tempfile
 import types
 import unittest
 from io import StringIO
+from pathlib import Path
 from unittest import mock
 
 
@@ -219,50 +223,126 @@ class IntelXeGpuTests(unittest.TestCase):
     def setUp(self):
         self.publisher = _load_publisher()
 
-    def test_gt_idle_delta_emits_per_gt_and_aggregate_util(self):
-        self.publisher._prev_xe_gt_idle = {
-            '/sys/class/drm/card0:tile0:gt0': (1000, 100.0),
-            '/sys/class/drm/card0:tile0:gt1': (2000, 100.0),
-        }
+    def test_xe_native_samples_ignore_flat_idle_and_skip_missing_pmu(self):
+        pub = self.publisher
+        card = '/sys/class/drm/card0'
+        def listing(path):
+            return {'/sys/class/drm': ['card0', 'card1'],
+                    card + '/device': ['tile0'],
+                    card + '/device/tile0': ['gt1']}.get(path, [])
 
-        def fake_listdir(path):
-            if path == '/sys/class/drm/card0/device':
-                return ['tile0']
-            if path == '/sys/class/drm/card0/device/tile0':
-                return ['gt0', 'gt1']
-            return []
+        # A GT with no new deep idle time can still have idle engines.
+        pub._prev_xe_gt_idle = {card + ':tile0:gt1': (100, 0)}
+        with (
+            mock.patch.object(pub.os, 'listdir', side_effect=listing),
+            mock.patch.object(pub.os.path, 'isdir', return_value=True),
+            mock.patch.object(pub, '_read_int', return_value=100),
+            mock.patch.object(pub, '_pci_id', return_value='synthetic'),
+            mock.patch.object(pub, '_driver_name', side_effect=['xe', 'i915']),
+            mock.patch.object(pub, '_collect_xe_freqs', return_value=[]),
+            mock.patch.object(pub, '_collect_xe_debug_mem', return_value=[]),
+            mock.patch.object(pub, '_collect_xe_hwmon', return_value=[
+                {'name': 'reefy_gpu_temp_celsius'}, {'name': 'reefy_gpu_power_watts'}
+            ]),
+        ):
+            samples = pub._collect_intel_xe_gpu()
+        self.assertEqual([s['name'] for s in samples],
+                         ['reefy_gpu_temp_celsius', 'reefy_gpu_power_watts'])
 
-        def fake_read_int(path):
-            if '/gt0/' in path:
-                return 31000
-            if '/gt1/' in path:
-                return 47000
-            return None
+    def test_xe_drm_topology(self):
+        xe = self.publisher.xe_metrics
 
-        labels = {'gpu': '0', 'name': 'Intel GPU', 'driver': 'xe'}
-        with mock.patch.object(self.publisher.time, 'time',
-                               return_value=160.0), \
-             mock.patch.object(self.publisher.os, 'listdir',
-                               side_effect=fake_listdir), \
-             mock.patch.object(self.publisher.os.path, 'isdir',
-                               return_value=True), \
-             mock.patch.object(self.publisher, '_read_int',
-                               side_effect=fake_read_int):
-            samples = self.publisher._collect_xe_gt_util(
-                '/sys/class/drm/card0', labels)
+        def ioctl(drm, request, query):
+            self.assertEqual(request, 0xc0286440)
+            extensions, cmd, size, address, _, _ = struct.unpack('=QIIQQQ', query)
+            self.assertEqual((extensions, cmd), (0, 0))
+            if not size:
+                struct.pack_into('=I', query, 12, 72)
+                return
+            self.assertEqual(size, 72)
+            payload = struct.pack('=I4xHHH26xHHH26x', 2, 2, 3, 1, 4, 1, 0)
+            ctypes.memmove(address, payload, len(payload))
 
-        engine = {
-            s['labels']['gt']: s['value']
-            for s in samples
-            if s['name'] == 'reefy_gpu_engine_util_pct'
-        }
-        aggregate = [
-            s['value'] for s in samples
-            if s['name'] == 'reefy_gpu_util_pct'
-        ]
-        self.assertAlmostEqual(engine['tile0/gt0'], 50.0)
-        self.assertAlmostEqual(engine['tile0/gt1'], 25.0)
-        self.assertEqual(aggregate, [50.0])
+        with mock.patch('builtins.open', mock.mock_open()), \
+                mock.patch.object(xe.fcntl, 'ioctl', side_effect=ioctl):
+            self.assertEqual(xe._engines('card5'), [(2, 3, 1), (4, 1, 0)])
+
+    def test_xe_pmu_pipeline(self):
+        xe = self.publisher.xe_metrics
+        labels = dict(gpu='1', pci='0000:03:00.0', driver='xe')
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(xe, '_PMU', Path(tmp)):
+            pmu = Path(tmp) / 'xe_0000_03_00.0'
+            (pmu / 'events').mkdir(parents=True)
+            (pmu / 'format').mkdir()
+            (pmu / 'type').write_text('57')
+            for name, bits in dict(gt='60-63', engine_instance='12-19',
+                                   engine_class='20-27', event='0-11').items():
+                (pmu / 'format' / name).write_text('config:' + bits + '\n')
+            for name, code in [('active', 7), ('total', 9)]:
+                (pmu / 'events' / f'engine-{name}-ticks').write_text(f'event=0x{code}\n')
+            engines = [(2, 3, 1), (2, 4, 1), (4, 0, 0), (5, 0, 0)]
+            counts = [(10 + busy * i, 20 + 100 * i)
+                      for i in range(6) for busy in (35, 0, 80)]
+            reads = [struct.pack('=QQQ', 2, a, b) for a, b in counts]
+            with mock.patch.object(xe, '_engines', return_value=engines), \
+                    mock.patch.object(xe, '_open', side_effect=range(10, 16)) as op, \
+                    mock.patch.object(xe.os, 'read', side_effect=reads), \
+                    mock.patch.object(xe.os, 'close') as close, \
+                    mock.patch.object(xe.time, 'sleep') as sleep:
+                samples = xe.collect([('card5', labels)], self.fail)
+            self.assertEqual(sleep.call_args_list, [mock.call(0.2)] * 5)
+            base = (1 << 60) | (2 << 20) | (3 << 12)
+            self.assertEqual(op.call_args_list[:2], [
+                mock.call(57, base | 7), mock.call(57, base | 9, 10)])
+            self.assertEqual(close.call_args_list, [mock.call(i) for i in reversed(range(10, 16))])
+            self.assertEqual(samples[-1], dict(name='reefy_gpu_util_pct', labels=labels, value=80))
+            self.assertEqual(samples[:-1], [
+                dict(name='reefy_gpu_engine_util_pct', value=value,
+                     labels=dict(labels, engine=engine, gt=gt, instance=instance))
+                for engine, gt, instance, value in [
+                    ('video', 'gt1', '3', 35), ('video', 'gt1', '4', 0),
+                    ('compute', 'gt0', '0', 80)]])
+            (pmu / 'format' / 'gt').write_text('config:bad')
+            self.assertEqual(xe.collect([('card5', labels)], mock.Mock()), [])
+
+    def test_xe_average_rejects_isolated_spikes_and_preserves_saturation(self):
+        xe = self.publisher.xe_metrics
+        for deltas, expected in [
+            ([100, 35, 25, 30, 0], 30),
+            ([100] * 5, 100),
+            ([0] * 5, 0),
+            ([110, 40, 40, 40, 0], 40),
+            ([110, 110, 110, 40, 40], None),
+        ]:
+            ticks = [(0, 0)]
+            for busy in deltas:
+                a, t = ticks[-1]
+                ticks.append((a + busy, t + 100))
+            with (
+                self.subTest(deltas=deltas),
+                mock.patch.object(xe, '_configs', return_value=lambda *args: (57, 2, 3)),
+                mock.patch.object(xe, '_engines', return_value=[(2, 0, 1)]),
+                mock.patch.object(xe, '_open', side_effect=[10, 11]),
+                mock.patch.object(xe, '_ticks', side_effect=ticks),
+                mock.patch.object(xe.time, 'sleep'),
+                mock.patch.object(xe.os, 'close'),
+            ):
+                samples = xe.collect([('card0', {'pci': 'slot'})], self.fail)
+                self.assertEqual([s['value'] for s in samples],
+                                 [] if expected is None else [expected, expected])
+
+    def test_xe_invalid_counters_and_partial_open(self):
+        xe = self.publisher.xe_metrics
+        cards = [('card0', {'pci': 'slot'})]
+        for end in [(5, 200), (50, 100), (300, 200), OSError(), struct.error()]:
+            with self.subTest(end=end), \
+                    mock.patch.object(xe, '_configs', return_value=lambda *args: (57, 2, 3)), \
+                    mock.patch.object(xe, '_engines', return_value=[(2, 0, 1), (3, 0, 1)]), \
+                    mock.patch.object(xe, '_open', side_effect=[10, PermissionError(), 12, 13]), \
+                    mock.patch.object(xe, '_ticks', side_effect=[(10, 100)] + [end] * 5), \
+                    mock.patch.object(xe.time, 'sleep'), mock.patch.object(xe.os, 'close') as close:
+                self.assertEqual(xe.collect(cards, mock.Mock()), [])
+                self.assertEqual(close.call_args_list, [mock.call(13), mock.call(12), mock.call(10)])
 
     def test_gtt_mm_page_count_total_is_converted_to_bytes(self):
         labels = {'gpu': '0', 'name': 'Intel GPU', 'driver': 'xe'}
