@@ -281,7 +281,8 @@ class IntelXeGpuTests(unittest.TestCase):
             for name, code in [('active', 7), ('total', 9)]:
                 (pmu / 'events' / f'engine-{name}-ticks').write_text(f'event=0x{code}\n')
             engines = [(2, 3, 1), (2, 4, 1), (4, 0, 0), (5, 0, 0)]
-            counts = [(10, 20)] * 3 + [(45, 120), (10, 120), (90, 120)]
+            counts = [(10 + busy * i, 20 + 100 * i)
+                      for i in range(6) for busy in (35, 0, 80)]
             reads = [struct.pack('=QQQ', 2, a, b) for a, b in counts]
             with mock.patch.object(xe, '_engines', return_value=engines), \
                     mock.patch.object(xe, '_open', side_effect=range(10, 16)) as op, \
@@ -289,7 +290,7 @@ class IntelXeGpuTests(unittest.TestCase):
                     mock.patch.object(xe.os, 'close') as close, \
                     mock.patch.object(xe.time, 'sleep') as sleep:
                 samples = xe.collect([('card5', labels)], self.fail)
-            sleep.assert_called_once_with(1)
+            self.assertEqual(sleep.call_args_list, [mock.call(0.2)] * 5)
             base = (1 << 60) | (2 << 20) | (3 << 12)
             self.assertEqual(op.call_args_list[:2], [
                 mock.call(57, base | 7), mock.call(57, base | 9, 10)])
@@ -304,6 +305,32 @@ class IntelXeGpuTests(unittest.TestCase):
             (pmu / 'format' / 'gt').write_text('config:bad')
             self.assertEqual(xe.collect([('card5', labels)], mock.Mock()), [])
 
+    def test_xe_average_rejects_isolated_spikes_and_preserves_saturation(self):
+        xe = self.publisher.xe_metrics
+        for deltas, expected in [
+            ([100, 35, 25, 30, 0], 30),
+            ([100] * 5, 100),
+            ([0] * 5, 0),
+            ([110, 40, 40, 40, 0], 40),
+            ([110, 110, 110, 40, 40], None),
+        ]:
+            ticks = [(0, 0)]
+            for busy in deltas:
+                a, t = ticks[-1]
+                ticks.append((a + busy, t + 100))
+            with (
+                self.subTest(deltas=deltas),
+                mock.patch.object(xe, '_configs', return_value=lambda *args: (57, 2, 3)),
+                mock.patch.object(xe, '_engines', return_value=[(2, 0, 1)]),
+                mock.patch.object(xe, '_open', side_effect=[10, 11]),
+                mock.patch.object(xe, '_ticks', side_effect=ticks),
+                mock.patch.object(xe.time, 'sleep'),
+                mock.patch.object(xe.os, 'close'),
+            ):
+                samples = xe.collect([('card0', {'pci': 'slot'})], self.fail)
+                self.assertEqual([s['value'] for s in samples],
+                                 [] if expected is None else [expected, expected])
+
     def test_xe_invalid_counters_and_partial_open(self):
         xe = self.publisher.xe_metrics
         cards = [('card0', {'pci': 'slot'})]
@@ -312,7 +339,7 @@ class IntelXeGpuTests(unittest.TestCase):
                     mock.patch.object(xe, '_configs', return_value=lambda *args: (57, 2, 3)), \
                     mock.patch.object(xe, '_engines', return_value=[(2, 0, 1), (3, 0, 1)]), \
                     mock.patch.object(xe, '_open', side_effect=[10, PermissionError(), 12, 13]), \
-                    mock.patch.object(xe, '_ticks', side_effect=[(10, 100), end]), \
+                    mock.patch.object(xe, '_ticks', side_effect=[(10, 100)] + [end] * 5), \
                     mock.patch.object(xe.time, 'sleep'), mock.patch.object(xe.os, 'close') as close:
                 self.assertEqual(xe.collect(cards, mock.Mock()), [])
                 self.assertEqual(close.call_args_list, [mock.call(13), mock.call(12), mock.call(10)])

@@ -123,19 +123,32 @@ def collect(cards, warn):
                     warn('xe-' + card, f'{card} engine counters unavailable: {exc}')
                     continue
                 detail = dict(labels, gt=f'gt{gt}', engine=_CLASSES[cls], instance=str(instance))
-                pending.append((card, labels, detail, fd, start))
-        if pending:
-            time.sleep(1)
-        for card, labels, detail, fd, (a0, t0) in pending:
-            try:
-                a1, t1 = _ticks(fd)
-            except (OSError, ValueError, struct.error) as exc:
-                warn('xe-' + card, f'{card} engine read failed: {exc}')
+                pending.append((card, labels, detail, fd, [start]))
+        if not pending:
+            return []
+        # Share one second across every engine. Keep failed reads as gaps
+        # so that a longer interval never counts as a single short sample.
+        for _ in range(5):
+            time.sleep(0.2)
+            for card, _, _, fd, readings in pending:
+                try:
+                    readings.append(_ticks(fd))
+                except (OSError, ValueError, struct.error) as exc:
+                    warn('xe-' + card, f'{card} engine read failed: {exc}')
+                    readings.append(None)
+        for card, labels, detail, fd, readings in pending:
+            values = []
+            for start, end in zip(readings, readings[1:]):
+                if start is None or end is None:
+                    continue
+                busy, elapsed = end[0] - start[0], end[1] - start[1]
+                if elapsed > 0 and 0 <= busy <= elapsed:
+                    values.append(100.0 * busy / elapsed)
+            if len(values) < 3:
                 continue
-            busy, elapsed = a1 - a0, t1 - t0
-            if elapsed <= 0 or not 0 <= busy <= elapsed:
-                continue
-            value = 100.0 * busy / elapsed
+            # Trim one extreme at each end to reject isolated spikes and dips.
+            middle = sorted(values)[1:-1]
+            value = sum(middle) / len(middle)
             samples.append(dict(name='reefy_gpu_engine_util_pct', labels=detail, value=value))
             if card not in peaks or value > peaks[card]['value']:
                 peaks[card] = dict(name='reefy_gpu_util_pct', labels=labels, value=value)
