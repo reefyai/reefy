@@ -88,7 +88,7 @@ class ProviderWorkflowTests(unittest.TestCase):
             'reefyai/reefy-intel':
                 'a57f61f9d8e5270745f46ab99fa90a192f25351f',
             'reefyai/reefy-amd':
-                'd3fb4c2e3873c8b569f99663377a07f68bd5be37',
+                '98b3a17c7af13f4e2503665483f4ce5b61b360b5',
             'reefyai/reefy-artifact-fixtures':
                 'cf52f0ff6cbe10311a31b07a17425e115eb8377c',
         }
