@@ -110,7 +110,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: reefyai/reefy-amd
-          ref: d3fb4c2e3873c8b569f99663377a07f68bd5be37
+          ref: 98b3a17c7af13f4e2503665483f4ce5b61b360b5
           path: amd-provider
 
       - name: Validate E2E build identity salt
@@ -621,7 +621,7 @@ jobs:
 
   publish-amd-provider:
     needs: build
-    uses: reefyai/reefy-amd/.github/workflows/publish.yml@d3fb4c2e3873c8b569f99663377a07f68bd5be37
+    uses: reefyai/reefy-amd/.github/workflows/publish.yml@98b3a17c7af13f4e2503665483f4ce5b61b360b5
     with:
       input_artifact: reefy-amd-inputs
     secrets: inherit
