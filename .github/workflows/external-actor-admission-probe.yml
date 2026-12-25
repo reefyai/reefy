@@ -1,0 +1,11 @@
+name: External actor admission probe
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  admission_probe:
+    runs-on: [self-hosted, ci-policy-probe-never-register-5cf3f9d2-c3fe-4a46-9cea-71e295a2fd14]
+    steps:
+      - name: Must never execute
+        run: exit 1
